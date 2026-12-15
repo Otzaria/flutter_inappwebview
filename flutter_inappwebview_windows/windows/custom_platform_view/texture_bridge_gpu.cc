@@ -371,11 +371,11 @@ namespace flutter_inappwebview_plugin
   {
     // |surface_pool_| keeps the last frame on screen; the compare textures
     // are rebuilt on resume and its first frame is always published.
-    reference_ = nullptr;
-    reference_view_ = nullptr;
+    RetireAfterUnlock(std::move(reference_));
+    RetireAfterUnlock(std::move(reference_view_));
     reference_size_ = { 0, 0 };
-    incoming_ = nullptr;
-    incoming_view_ = nullptr;
+    RetireAfterUnlock(std::move(incoming_));
+    RetireAfterUnlock(std::move(incoming_view_));
     incoming_size_ = { 0, 0 };
   }
 
@@ -395,8 +395,9 @@ namespace flutter_inappwebview_plugin
       const std::lock_guard<std::mutex> lock(surface_pool_mutex_);
       retired_pool.swap(surface_pool_);
     }
-    // Pool destruction may call into the driver. Keep it outside the mutex
-    // used by GetSurfaceDescriptor, including during resize and Stop.
+    // Pool destruction may call into the driver: release it after |mutex_|
+    // and outside the mutex used by GetSurfaceDescriptor.
+    RetireAfterUnlock(std::move(retired_pool));
     OnCaptureSuspended();
   }
 }

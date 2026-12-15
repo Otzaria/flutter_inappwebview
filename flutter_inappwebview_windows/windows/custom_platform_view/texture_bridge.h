@@ -3,6 +3,7 @@
 #include <windows.graphics.capture.h>
 #include <wrl.h>
 
+#include <any>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -99,10 +100,22 @@ namespace flutter_inappwebview_plugin
     // Closed only after |mutex_| is released: closing may wait for a
     // FrameArrived handler that is itself waiting for |mutex_|.
     Capture retired_capture_;
+    // Released only after |mutex_| is released: a final D3D release takes the
+    // device lock, which the capture thread holds while it waits for |mutex_|.
+    std::vector<std::any> retired_objects_;
     class CaptureLock;
 
+    template <typename T>
+    void RetireAfterUnlock(T&& object)
+    {
+      if (object) {
+        retired_objects_.emplace_back(std::forward<T>(object));
+      }
+    }
+
     virtual void StopInternal();
-    // Called under |mutex_| after a suspend closed the capture session.
+    // Called under |mutex_| after a suspend closed the capture session. Pass
+    // D3D objects to RetireAfterUnlock instead of releasing them here.
     virtual void OnCaptureSuspended();
     // Detach only resources not held by Flutter. |retired| is destroyed after
     // |mutex_| is released, so final driver releases cannot hold a raster lock.
@@ -118,7 +131,11 @@ namespace flutter_inappwebview_plugin
     virtual bool AcceptFrame(const winrt::com_ptr<ID3D11Texture2D>& frame);
     void OnFrameArrived(uint64_t generation);
     bool ShouldDropFrame();
-    bool StartCapture();
+    // Called under |lock|. Unlocks it around D3D and WinRT capture calls.
+    bool StartCapture(CaptureLock& lock);
+    bool BuildCapture(ABI::Windows::Graphics::Capture::IGraphicsCaptureItem* item,
+      ABI::Windows::Graphics::SizeInt32& size, uint64_t generation,
+      Capture& capture) const;
     void StopCapture();
 
     // corresponds to DXGI_FORMAT_B8G8R8A8_UNORM

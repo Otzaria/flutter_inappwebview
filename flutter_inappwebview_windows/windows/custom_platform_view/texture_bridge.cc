@@ -33,9 +33,24 @@ namespace flutter_inappwebview_plugin
       : bridge_(bridge), lock_(bridge->mutex_) {}
     ~CaptureLock()
     {
+      Unlock();
+    }
+
+    // Releases what the bridge retired while locked, after |mutex_|.
+    void Unlock()
+    {
+      if (!lock_.owns_lock()) {
+        return;
+      }
       auto retired = std::exchange(bridge_->retired_capture_, Capture{});
+      auto objects = std::exchange(bridge_->retired_objects_, {});
       lock_.unlock();
       retired.Close();
+    }
+
+    void Lock()
+    {
+      lock_.lock();
     }
 
   private:
@@ -90,7 +105,7 @@ namespace flutter_inappwebview_plugin
     StopInternal();
     if (capture_item_) {
       capture_item_->remove_Closed(on_closed_token_);
-      capture_item_ = nullptr;
+      RetireAfterUnlock(std::move(capture_item_));
     }
   }
 
@@ -135,23 +150,21 @@ namespace flutter_inappwebview_plugin
     if (is_running_) {
       return false;
     }
-    const CaptureLock lock(this);
+    CaptureLock lock(this);
     if (is_running_ || !capture_item_) {
       return false;
     }
-    if (!capture_suspended_ && !StartCapture()) {
-      return false;
-    }
-    is_running_ = true;
     if (capture_suspended_) {
+      is_running_ = true;
       ScheduleHiddenTrim();
+      return true;
     }
-    return true;
+    return StartCapture(lock);
   }
 
   void TextureBridge::SetCaptureSuspended(bool suspended)
   {
-    const CaptureLock lock(this);
+    CaptureLock lock(this);
     if (capture_suspended_ == suspended) {
       return;
     }
@@ -167,33 +180,74 @@ namespace flutter_inappwebview_plugin
       OnCaptureSuspended();
       ScheduleHiddenTrim();
     }
-    else if (!StartCapture()) {
+    else if (!StartCapture(lock)) {
       // Keep the bridge running and retain the last published frame. A later
       // visibility transition can retry StartCapture without requiring a
       // surface resize to call Start() again.
     }
   }
 
-  bool TextureBridge::StartCapture()
+  bool TextureBridge::StartCapture(CaptureLock& lock)
   {
+    // Capture calls take the D3D device lock, which the capture thread holds
+    // while FrameArrived waits for |mutex_|: make them outside |mutex_|.
+    const auto generation = ++capture_generation_;
+    const bool was_running = is_running_;
+    winrt::com_ptr<ABI::Windows::Graphics::Capture::IGraphicsCaptureItem> item =
+      capture_item_;
     auto size = requested_size_.load();
-    if (size.Width == 0 && (FAILED(capture_item_->get_Size(&size)) ||
-      size.Width <= 0 || size.Height <= 0)) {
-      return false;
-    }
-    capture_.pool = graphics_context_->CreateCaptureFramePool(
-      graphics_context_->device(),
-      static_cast<ABI::Windows::Graphics::DirectX::DirectXPixelFormat>(kPixelFormat),
-      kNumBuffers, size);
-    if (!capture_.pool) {
+    Capture capture;
+    lock.Unlock();
+    const bool built = BuildCapture(item.get(), size, generation, capture);
+    lock.Lock();
+    // A WinRT call may have pumped messages that stopped or restarted capture.
+    if (!built || generation != capture_generation_ || capture_.pool ||
+      !capture_item_ || capture_suspended_ || is_running_ != was_running) {
+      retired_capture_ = std::move(capture);
       return false;
     }
     pool_size_ = size;
+    capture_ = std::move(capture);
+    // Frames must be accepted before the session starts: the only buffer is
+    // returned to the pool by TryGetNextFrame.
+    is_running_ = true;
+    auto session = capture_.session;
+    lock.Unlock();
+    const HRESULT hr = session->StartCapture();
+    session = nullptr;
+    lock.Lock();
+    // Stop and suspend advance the generation: the capture is then theirs.
+    if (generation != capture_generation_) {
+      return false;
+    }
+    if (FAILED(hr)) {
+      StopCapture();
+      is_running_ = was_running;
+      return false;
+    }
+    return true;
+  }
+
+  bool TextureBridge::BuildCapture(
+    ABI::Windows::Graphics::Capture::IGraphicsCaptureItem* item,
+    ABI::Windows::Graphics::SizeInt32& size, uint64_t generation,
+    Capture& capture) const
+  {
+    if (size.Width == 0 && (FAILED(item->get_Size(&size)) ||
+      size.Width <= 0 || size.Height <= 0)) {
+      return false;
+    }
+    capture.pool = graphics_context_->CreateCaptureFramePool(
+      graphics_context_->device(),
+      static_cast<ABI::Windows::Graphics::DirectX::DirectXPixelFormat>(kPixelFormat),
+      kNumBuffers, size);
+    if (!capture.pool) {
+      return false;
+    }
 
     // Make the delegate agile so the worker can invoke it directly even when
     // the platform thread that registered it belongs to an STA.
     EventRegistrationToken token{};
-    const auto generation = ++capture_generation_;
     auto handler =
       Microsoft::WRL::Callback<Microsoft::WRL::Implements<
       Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
@@ -211,22 +265,16 @@ namespace flutter_inappwebview_plugin
           }
           return S_OK;
         });
-    if (!handler || FAILED(capture_.pool->add_FrameArrived(handler.Get(), &token))) {
+    if (!handler || FAILED(capture.pool->add_FrameArrived(handler.Get(), &token))) {
       std::cerr << "Registering the capture frame handler failed." << std::endl;
-      StopCapture();
+      capture.Close();
       return false;
     }
-    capture_.frame_arrived_token = token;
+    capture.frame_arrived_token = token;
 
-    if (FAILED(capture_.pool->CreateCaptureSession(capture_item_.get(),
-      capture_.session.put()))) {
+    if (FAILED(capture.pool->CreateCaptureSession(item, capture.session.put()))) {
       std::cerr << "Creating capture session failed." << std::endl;
-      StopCapture();
-      return false;
-    }
-
-    if (FAILED(capture_.session->StartCapture())) {
-      StopCapture();
+      capture.Close();
       return false;
     }
     return true;
@@ -237,6 +285,7 @@ namespace flutter_inappwebview_plugin
     // The registration, session and pool stay alive until CaptureLock drops
     // mutex_. Both unsubscription and Close can then drain queued callbacks.
     retired_capture_ = std::exchange(capture_, Capture{});
+    ++capture_generation_;
   }
 
   void TextureBridge::Stop()
