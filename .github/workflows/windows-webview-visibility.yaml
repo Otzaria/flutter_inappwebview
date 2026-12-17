@@ -45,6 +45,8 @@ jobs:
         run: sh flutter_inappwebview_windows/windows/test/run_browser_process_gate_tests.sh
       - name: Test delayed trim cancellation without a real-time wait
         run: sh flutter_inappwebview_windows/windows/test/run_delayed_texture_trim_tests.sh
+      - name: Test the in-flight method call record read by hang reports
+        run: sh flutter_inappwebview_windows/windows/test/run_current_call_tests.sh
       - name: Test production GPU and CPU trim methods with platform doubles
         run: python3 flutter_inappwebview_windows/tool/test_hidden_texture_trim.py --sanitize
       - name: Test production content scale and pointer mapping with platform doubles

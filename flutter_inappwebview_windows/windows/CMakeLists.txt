@@ -56,6 +56,8 @@ list(APPEND PLUGIN_SOURCES
   "utils/uuid.h"
   "types/channel_delegate.cpp"
   "types/channel_delegate.h"
+  "types/current_call.cpp"
+  "types/current_call.h"
   "types/base_callback_result.h"
   "types/one_shot_callback.h"
   "types/pending_resource_creation.h"

@@ -1,3 +1,4 @@
+#include "../types/current_call.h"
 #include "../utils/log.h"
 #include "custom_platform_view.h"
 
@@ -177,8 +178,9 @@ namespace flutter_inappwebview_plugin
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
         messenger, method_channel_name,
         &flutter::StandardMethodCodec::GetInstance());
-    method_channel_->SetMethodCallHandler([this](const auto& call, auto result)
+    method_channel_->SetMethodCallHandler([this, method_channel_name](const auto& call, auto result)
       {
+        const CurrentCallScope scope(GlobalCurrentCall(), method_channel_name, call.method_name(), ::GetTickCount64());
         HandleMethodCall(call, std::move(result));
       });
 
