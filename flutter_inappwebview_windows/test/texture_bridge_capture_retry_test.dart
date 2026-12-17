@@ -22,10 +22,10 @@ void main() {
       final body = _functionBody(
         source,
         'void TextureBridge::SetCaptureSuspended(bool suspended)',
-        'bool TextureBridge::StartCapture()',
+        'bool TextureBridge::StartCapture(CaptureLock& lock)',
       );
       final resumeBranch = body.substring(
-        body.indexOf('else if (!StartCapture())'),
+        body.indexOf('else if (!StartCapture(lock))'),
       );
 
       expect(resumeBranch, isNot(contains('StopInternal()')));

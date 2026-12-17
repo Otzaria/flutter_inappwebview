@@ -171,7 +171,7 @@ void GpuPublishesFirstResumedFrameEvenWhenItsPixelsMatch() {
   FireTrim(context);
   bridge.fail_capture = true;
   bridge.SetCaptureSuspended(false);
-  Require(!bridge.capture_open, "Test did not simulate capture restart failure");
+  Require(!bridge.CaptureOpen(), "Test did not simulate capture restart failure");
   const auto* retained = bridge.GetSurfaceDescriptor(4, 3);
   Require(retained && retained->handle == old_handle,
     "A failed capture restart lost the retained frame");
@@ -278,6 +278,76 @@ void RepeatedResizeDoesNotWaitForAnActiveCapture() {
     bridge.capture_starts == 1, "Resize waited for the capture worker or started another pool");
 }
 
+void InitialStartCannotUndoReentrantStopOrVisibilityChange() {
+  for (bool visibility_change : {false, true}) {
+    GraphicsContext context;
+    TextureBridgeGpu bridge(&context, nullptr);
+    bridge.on_build = [&] {
+      Require(MutexIsAvailable(bridge.mutex_), "BuildCapture held the bridge lock");
+      if (visibility_change) {
+        bridge.SetCaptureSuspended(true);
+        bridge.SetCaptureSuspended(false);
+      } else {
+        bridge.Stop();
+      }
+    };
+    Require(!bridge.Start(), "An obsolete initial Start installed a capture");
+    Require(!bridge.is_running_ && !bridge.CaptureOpen(), "Cancelled start left capture running");
+    Require(bridge.Start() && bridge.CaptureOpen(), "Could not start after cancellation");
+  }
+}
+
+void SessionStartHandlesFailureStopAndReplacement() {
+  GraphicsContext context;
+  TextureBridgeGpu bridge(&context, nullptr);
+  bridge.fail_start = true;
+  Require(!bridge.Start() && !bridge.is_running_ && !bridge.CaptureOpen(),
+    "Failed initial session start left capture running");
+  bridge.fail_start = false;
+  bridge.on_start = [&] {
+    Require(MutexIsAvailable(bridge.mutex_), "Session StartCapture held the bridge lock");
+    bridge.Stop();
+  };
+  Require(!bridge.Start() && !bridge.is_running_, "Session start undid a reentrant Stop");
+  Require(bridge.Start(), "Could not restart after reentrant Stop");
+  bridge.SetCaptureSuspended(true);
+  bridge.on_start = [&] {
+    bridge.SetCaptureSuspended(true);
+    bridge.SetCaptureSuspended(false);
+  };
+  bridge.SetCaptureSuspended(false);
+  Require(bridge.is_running_ && bridge.CaptureOpen(), "Obsolete start closed its replacement");
+  bridge.SetCaptureSuspended(true);
+  bridge.fail_start = true;
+  bridge.SetCaptureSuspended(false);
+  Require(bridge.is_running_ && !bridge.CaptureOpen(), "Failed resume lost running intent");
+  bridge.SetCaptureSuspended(true);
+  bridge.fail_start = false;
+  bridge.SetCaptureSuspended(false);
+  Require(bridge.CaptureOpen(), "Failed session start could not be retried");
+}
+
+void GpuSuspendAndStopReleaseOutsideBridgeLock() {
+  GraphicsContext context;
+  TextureBridgeGpu bridge(&context, nullptr);
+  Require(bridge.Start(), "Capture did not start");
+  bool reference_released = false;
+  bridge.reference_ = Frame(4, 3, 1);
+  bridge.reference_->on_destroy = [&] {
+    reference_released = MutexIsAvailable(bridge.mutex_);
+  };
+  bridge.SetCaptureSuspended(true);
+  Require(reference_released, "Suspend released a D3D reference under the bridge lock");
+  bridge.SetCaptureSuspended(false);
+  Require(bridge.AcceptFrame(Frame(4, 3, 2)), "Frame did not publish");
+  bool pool_released = false;
+  bridge.surface_pool_->surfaces[0].texture->on_destroy = [&] {
+    pool_released = MutexIsAvailable(bridge.mutex_);
+  };
+  bridge.Stop();
+  Require(pool_released, "Stop released a D3D pool under the bridge lock");
+}
+
 void HiddenStartRepeatedHideAndStopUseProductionScheduling() {
   GraphicsContext context;
   TextureBridgeGpu bridge(&context, nullptr);
@@ -285,7 +355,7 @@ void HiddenStartRepeatedHideAndStopUseProductionScheduling() {
   Require(context.timers.entries.empty(), "A stopped bridge scheduled trim");
   Require(bridge.Start(), "Hidden start failed");
   const auto timer = context.timers.last_id;
-  Require(timer != 0 && !bridge.capture_open, "Hidden start opened capture");
+  Require(timer != 0 && !bridge.CaptureOpen(), "Hidden start opened capture");
   bridge.SetCaptureSuspended(true);
   Require(context.timers.last_id == timer, "Repeated hide reset the quiet interval");
   bridge.Stop();
@@ -294,7 +364,7 @@ void HiddenStartRepeatedHideAndStopUseProductionScheduling() {
   Require(context.timers.cancelled.size() == 1, "Stop did not cancel hidden trim");
   bridge.SetCaptureSuspended(false);
   Require(bridge.Start(), "Restart after hidden Stop failed");
-  Require(bridge.capture_open, "Visible restart did not open capture");
+  Require(bridge.CaptureOpen(), "Visible restart did not open capture");
 }
 }
 }
@@ -311,7 +381,10 @@ int main() {
     CpuOwnsCapturedPixelsAndLeasesOutliveTheBridge();
     RepeatedResizeDoesNotWaitForAnActiveCapture();
     HiddenStartRepeatedHideAndStopUseProductionScheduling();
-    std::cout << "9 production bridge lifecycle/ownership tests passed (platform doubles)\n";
+    InitialStartCannotUndoReentrantStopOrVisibilityChange();
+    SessionStartHandlesFailureStopAndReplacement();
+    GpuSuspendAndStopReleaseOutsideBridgeLock();
+    std::cout << "12 production bridge lifecycle/ownership tests passed (platform doubles)\n";
     return 0;
   }
   catch (const std::exception& error) {

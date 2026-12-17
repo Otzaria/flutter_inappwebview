@@ -3,6 +3,7 @@
 // Narrow platform doubles for the production-method harness. Actual Direct3D
 // shared-handle behavior is separately tested by the WARP CTest suite.
 #include <algorithm>
+#include <any>
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -13,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+using HRESULT = int;
 using UINT = uint32_t;
 using HANDLE = void*;
 using DXGI_FORMAT = uint32_t;
@@ -111,6 +113,10 @@ struct ID3D11DeviceContext {
   void Unmap(ID3D11Texture2D*, UINT) {}
 };
 namespace ABI::Windows::UI::Composition { struct IVisual {}; }
+namespace ABI::Windows::Graphics {
+struct SizeInt32 { int32_t Width, Height; };
+namespace Capture { using IGraphicsCaptureItem = ID3D11Texture2D; }
+}
 constexpr int kFlutterDesktopPixelFormatNone = 0;
 struct FlutterDesktopGpuSurfaceDescriptor {
   size_t struct_size = 0;
@@ -158,15 +164,44 @@ class TextureBridge {
  public:
   TextureBridge(GraphicsContext* context, ABI::Windows::UI::Composition::IVisual*)
     : graphics_context_(context), hidden_trim_(context->timers.schedule(),
-        context->timers.cancel(), context->timers.clock()) {}
+        context->timers.cancel(), context->timers.clock()) {
+      *capture_item_.put() = new ID3D11Texture2D({});
+    }
   virtual ~TextureBridge() { Stop(); }
   void Shutdown() { Stop(); }
   bool Start();
   void Stop();
   void SetCaptureSuspended(bool suspended);
   std::atomic<bool> is_running_{false};
-  bool capture_suspended_ = false, capture_item_ = true;
-  bool capture_open = false, fail_capture = false;
+  bool capture_suspended_ = false, fail_capture = false, fail_start = false;
+  winrt::com_ptr<ABI::Windows::Graphics::Capture::IGraphicsCaptureItem> capture_item_;
+  std::atomic<ABI::Windows::Graphics::SizeInt32> requested_size_{{4, 3}};
+  ABI::Windows::Graphics::SizeInt32 pool_size_{};
+  uint64_t capture_generation_ = 0;
+  // Hooks simulate synchronous WinRT reentry while the owner is unlocked.
+  std::function<void()> on_build, on_start;
+  struct Session {
+    std::function<void()> on_start;
+    bool started = false, closed = false, fail = false;
+    HRESULT StartCapture() {
+      started = true;
+      if (on_start) on_start();
+      return fail ? E_FAIL : S_OK;
+    }
+  };
+  struct Capture {
+    std::shared_ptr<int> pool;
+    std::shared_ptr<Session> session;
+    void Close() { if (session) session->closed = true; }
+  };
+  Capture capture_, retired_capture_;
+  std::vector<std::any> retired_objects_;
+  bool CaptureOpen() const {
+    return capture_.session && capture_.session->started && !capture_.session->closed;
+  }
+  template <typename T> void RetireAfterUnlock(T&& object) {
+    if (object) retired_objects_.emplace_back(std::forward<T>(object));
+  }
   int capture_starts = 0;
   const GraphicsContext* graphics_context_;
   std::mutex mutex_;
@@ -174,12 +209,19 @@ class TextureBridge {
   virtual void OnCaptureSuspended() {}
   virtual bool TrimHiddenResources(std::vector<winrt::com_ptr<ID3D11Texture2D>>&);
   virtual bool AcceptFrame(const winrt::com_ptr<ID3D11Texture2D>&) { return true; }
-  struct CaptureLock {
-    explicit CaptureLock(TextureBridge* bridge) : lock(bridge->mutex_) {}
-    std::lock_guard<std::mutex> lock;
-  };
-  bool StartCapture() { ++capture_starts; return capture_open = !fail_capture; }
-  void StopCapture() { capture_open = false; }
+  class CaptureLock;
+  bool StartCapture(CaptureLock& lock);
+  bool BuildCapture(ABI::Windows::Graphics::Capture::IGraphicsCaptureItem*,
+    ABI::Windows::Graphics::SizeInt32&, uint64_t, Capture& capture) {
+    ++capture_starts;
+    capture.pool = std::make_shared<int>(0);
+    capture.session = std::make_shared<Session>();
+    capture.session->fail = fail_start;
+    capture.session->on_start = std::exchange(on_start, {});
+    if (auto hook = std::exchange(on_build, {})) hook();
+    return !fail_capture;
+  }
+  void StopCapture();
   void ScheduleHiddenTrim();
   static constexpr UINT kPixelFormat = DXGI_FORMAT_B8G8R8A8_UNORM;
   DelayedTextureTrim hidden_trim_;

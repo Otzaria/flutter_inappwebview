@@ -8,6 +8,7 @@
 #include <atomic>
 #include <chrono>
 #include <iostream>
+#include <thread>
 
 #include "custom_platform_view/util/d3dutil.h"
 #include "utils/defer.h"
@@ -235,6 +236,43 @@ TEST_P(CaptureBridge, DeliversChangedAndResizedPixelsOffTheOwnerThread) {
   bridge.SetCaptureSuspended(false);
   ASSERT_TRUE(wait_for_image(28, 18, 255)) << "No frame after resume";
   EXPECT_FALSE(received_on_owner.load());
+
+  // A capture thread holds the device lock while FrameArrived waits for the
+  // bridge lock. Suspend and resume must not hold the bridge lock meanwhile.
+  auto bridge_lock_free_during = [&](auto transition) {
+    std::atomic<bool> device_locked{false};
+    std::atomic<bool> bridge_locked{false};
+    bool free_while_device_locked = false;
+    std::thread holder([&] {
+      multithread->Enter();
+      device_locked = true;
+      // Give the owner thread time to reach the device inside |transition|.
+      std::this_thread::sleep_for(200ms);
+      std::thread probe([&] {
+        bridge.SetFpsLimit(std::nullopt);
+        bridge_locked = true;
+      });
+      const auto end = std::chrono::steady_clock::now() + 2s;
+      while (!bridge_locked && std::chrono::steady_clock::now() < end) {
+        std::this_thread::sleep_for(5ms);
+      }
+      free_while_device_locked = bridge_locked;
+      multithread->Leave();
+      probe.join();
+    });
+    while (!device_locked) {
+      std::this_thread::yield();
+    }
+    transition();
+    holder.join();
+    return free_while_device_locked;
+  };
+  EXPECT_TRUE(bridge_lock_free_during([&] { bridge.SetCaptureSuspended(true); }))
+      << "Suspend held the bridge lock while waiting for the device lock";
+  EXPECT_TRUE(bridge_lock_free_during([&] { bridge.SetCaptureSuspended(false); }))
+      << "Resume held the bridge lock while waiting for the device lock";
+  brush.Color(Color{255, 0, 0, 0});
+  ASSERT_TRUE(wait_for_image(28, 18, 0)) << "No frame after a contended resume";
 
   bridge.Shutdown();
   const auto stopped_count = frames.load();
