@@ -1,8 +1,11 @@
 #include <flutter/method_channel.h>
 #include <flutter/standard_method_codec.h>
 
+#include <windows.h>
+
 #include "../utils/util.h"
 #include "channel_delegate.h"
+#include "current_call.h"
 
 namespace flutter_inappwebview_plugin
 {
@@ -13,8 +16,9 @@ namespace flutter_inappwebview_plugin
       &flutter::StandardMethodCodec::GetInstance()
     );
     channel->SetMethodCallHandler(
-      [this](const auto& call, auto result)
+      [this, name](const auto& call, auto result)
       {
+        const CurrentCallScope scope(GlobalCurrentCall(), name, call.method_name(), ::GetTickCount64());
         this->HandleMethodCall(call, std::move(result));
       });
   }
