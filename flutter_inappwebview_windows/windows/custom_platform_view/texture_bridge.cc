@@ -169,6 +169,9 @@ namespace flutter_inappwebview_plugin
       return;
     }
     capture_suspended_ = suspended;
+    // Also invalidate an initial Start that is building outside the lock,
+    // before it has installed a session or set is_running_.
+    ++capture_generation_;
     if (!suspended) {
       hidden_trim_.CancelPending();
     }
@@ -199,6 +202,9 @@ namespace flutter_inappwebview_plugin
     Capture capture;
     lock.Unlock();
     const bool built = BuildCapture(item.get(), size, generation, capture);
+    // Shutdown may have dropped the bridge's reference while BuildCapture
+    // pumped messages. Release this last reference outside the bridge lock.
+    item = nullptr;
     lock.Lock();
     // A WinRT call may have pumped messages that stopped or restarted capture.
     if (!built || generation != capture_generation_ || capture_.pool ||
@@ -267,14 +273,12 @@ namespace flutter_inappwebview_plugin
         });
     if (!handler || FAILED(capture.pool->add_FrameArrived(handler.Get(), &token))) {
       std::cerr << "Registering the capture frame handler failed." << std::endl;
-      capture.Close();
       return false;
     }
     capture.frame_arrived_token = token;
 
     if (FAILED(capture.pool->CreateCaptureSession(item, capture.session.put()))) {
       std::cerr << "Creating capture session failed." << std::endl;
-      capture.Close();
       return false;
     }
     return true;
@@ -297,10 +301,10 @@ namespace flutter_inappwebview_plugin
   void TextureBridge::StopInternal()
   {
     hidden_trim_.CancelPending();
-    if (is_running_) {
-      is_running_ = false;
-      StopCapture();
-    }
+    is_running_ = false;
+    // A first Start may still be building outside the lock. Stop must cancel
+    // that generation even though no session has been installed yet.
+    StopCapture();
   }
 
   void TextureBridge::OnCaptureSuspended() {}

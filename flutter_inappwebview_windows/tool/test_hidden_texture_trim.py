@@ -47,11 +47,13 @@ def main():
     sources = {name: (bridge / f"texture_bridge{name}.cc").read_text()
                for name in ("", "_gpu", "_fallback")}
     parts.append("namespace flutter_inappwebview_plugin {")
+    parts.append(definition(sources[""], "class TextureBridge::CaptureLock", struct=True))
     for name in ("SurfacePool", "FrameLease", "ComparerResources"):
         parts.append(definition(sources["_gpu"],
                      f"struct TextureBridgeGpu::{name}", struct=True))
     methods = {
         "": ["bool TextureBridge::Start()", "void TextureBridge::SetCaptureSuspended(",
+             "bool TextureBridge::StartCapture(", "void TextureBridge::StopCapture()",
              "void TextureBridge::Stop()", "void TextureBridge::StopInternal()",
              "bool TextureBridge::TrimHiddenResources(",
              "void TextureBridge::ScheduleHiddenTrim()"],
