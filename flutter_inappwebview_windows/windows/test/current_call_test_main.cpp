@@ -1,3 +1,4 @@
+#include <array>
 #include <atomic>
 #include <cstring>
 #include <iostream>
@@ -6,6 +7,9 @@
 #include <thread>
 
 #include "../types/current_call.h"
+
+extern "C" bool OtzariaInAppWebViewCurrentCall(
+  char* out, size_t size, unsigned long long* start_tick);
 
 using flutter_inappwebview_plugin::CurrentCall;
 using flutter_inappwebview_plugin::CurrentCallRecorder;
@@ -47,6 +51,42 @@ namespace
     Require(!recorder.Read(&call), "a finished call is still reported");
   }
 
+  void ExceptionRestoresOuterCall()
+  {
+    CurrentCallRecorder recorder;
+    const CurrentCallScope outer(recorder, "outer", "method", 1);
+    try {
+      const CurrentCallScope inner(recorder, "inner", "throws", 2);
+      throw std::runtime_error("expected");
+    } catch (const std::runtime_error&) {
+    }
+    CurrentCall call;
+    Require(recorder.Read(&call) && std::strcmp(call.channel, "outer") == 0 &&
+      call.start_tick == 1, "exception did not restore the outer call");
+  }
+
+  void ExportFormatsAndBoundsItsOutput()
+  {
+    char out[256]{};
+    unsigned long long tick = 0;
+    Require(!OtzariaInAppWebViewCurrentCall(out, sizeof(out), &tick), "idle export reports a call");
+    {
+      const CurrentCallScope scope(flutter_inappwebview_plugin::GlobalCurrentCall(),
+        "com.pichillilorenzo/flutter_inappwebview_7", "evaluateJavascript", UINT64_C(0x123456789abcdef0));
+      Require(!OtzariaInAppWebViewCurrentCall(nullptr, sizeof(out), &tick), "null output accepted");
+      Require(!OtzariaInAppWebViewCurrentCall(out, 0, &tick), "zero capacity accepted");
+      Require(OtzariaInAppWebViewCurrentCall(out, sizeof(out), &tick), "active export missing");
+      Require(std::strcmp(out, "flutter_inappwebview_7 evaluateJavascript") == 0, "export format wrong");
+      Require(tick == UINT64_C(0x123456789abcdef0), "export truncated the tick");
+      char tiny[] = {'x', 'y', 'z'};
+      Require(OtzariaInAppWebViewCurrentCall(tiny, 1, nullptr) && tiny[0] == '\0' &&
+        tiny[1] == 'y', "single-byte output overflowed");
+      Require(OtzariaInAppWebViewCurrentCall(tiny, 2, nullptr) && tiny[0] == 'f' &&
+        tiny[1] == '\0' && tiny[2] == 'z', "short output overflowed");
+    }
+    Require(!OtzariaInAppWebViewCurrentCall(out, sizeof(out), &tick), "finished export still active");
+  }
+
   void LongNamesAreTruncated()
   {
     CurrentCallRecorder recorder;
@@ -78,23 +118,35 @@ namespace
     CurrentCallRecorder recorder;
     std::atomic<bool> done{ false };
     std::atomic<int> torn{ 0 };
-    std::thread reader([&] {
-      CurrentCall call;
-      while (!done.load()) {
-        if (!recorder.Read(&call)) continue;
-        const bool a = std::strcmp(call.channel, "channel_a") == 0 &&
-          std::strcmp(call.method, "method_a") == 0 && call.start_tick == 1;
-        const bool b = std::strcmp(call.channel, "channel_bb") == 0 &&
-          std::strcmp(call.method, "method_bb") == 0 && call.start_tick == 2;
-        if (!a && !b) torn.fetch_add(1);
-      }
-    });
-    for (int i = 0; i < 200000; ++i) {
+    const CurrentCallScope baseline(recorder, "channel_a", "method_a", 1);
+    std::atomic<unsigned> ready{0};
+    std::array<std::thread, 3> readers;
+    std::array<unsigned, 3> successes{};
+    for (size_t i = 0; i < readers.size(); ++i) {
+      readers[i] = std::thread([&, i] {
+        CurrentCall call;
+        // Every reader must observe the initial call before writes begin.
+        if (recorder.Read(&call)) ++successes[i];
+        ready.fetch_add(1);
+        while (!done.load()) {
+          if (!recorder.Read(&call)) continue;
+          ++successes[i];
+          const bool a = std::strcmp(call.channel, "channel_a") == 0 &&
+            std::strcmp(call.method, "method_a") == 0 && call.start_tick == 1;
+          const bool b = std::strcmp(call.channel, "channel_bb") == 0 &&
+            std::strcmp(call.method, "method_bb") == 0 && call.start_tick == 2;
+          if (!a && !b) torn.fetch_add(1);
+        }
+      });
+    }
+    while (ready.load() != readers.size()) std::this_thread::yield();
+    for (int i = 0; i < 50000; ++i) {
       const CurrentCallScope scope(recorder, i % 2 ? "channel_a" : "channel_bb",
         i % 2 ? "method_a" : "method_bb", i % 2 ? 1 : 2);
     }
     done.store(true);
-    reader.join();
+    for (auto& reader : readers) reader.join();
+    for (unsigned count : successes) Require(count != 0, "reader never observed a call");
     Require(torn.load() == 0, "a reader saw a torn call");
   }
 }
@@ -104,6 +156,8 @@ int main()
   try {
     IdleRecorderHasNoCall();
     NestedCallRestoresOuterCall();
+    ExceptionRestoresOuterCall();
+    ExportFormatsAndBoundsItsOutput();
     LongNamesAreTruncated();
     LongestChannelKeepsItsId();
     ConcurrentReadIsNeverTorn();

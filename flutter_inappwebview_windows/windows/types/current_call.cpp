@@ -1,5 +1,3 @@
-#include <windows.h>
-
 #include "current_call.h"
 
 namespace flutter_inappwebview_plugin
@@ -18,7 +16,11 @@ namespace flutter_inappwebview_plugin
 
 // Read by the app's hang monitor from its own thread while the platform thread
 // may be blocked: "<channel> <method>" of the call in flight, and its start tick.
-extern "C" __declspec(dllexport) bool OtzariaInAppWebViewCurrentCall(
+extern "C"
+#ifdef _WIN32
+__declspec(dllexport)
+#endif
+bool OtzariaInAppWebViewCurrentCall(
   char* out, size_t size, unsigned long long* start_tick)
 {
   flutter_inappwebview_plugin::CurrentCall call;

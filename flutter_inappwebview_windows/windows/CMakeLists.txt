@@ -362,6 +362,15 @@ if (${include_${PROJECT_NAME}_tests})
 set(TEST_RUNNER "${PROJECT_NAME}_test")
 enable_testing()
 
+# Also compile and exercise the exported hang-diagnostics reader with MSVC.
+add_executable(current_call_test
+  test/current_call_test_main.cpp
+  types/current_call.cpp
+)
+apply_standard_settings(current_call_test)
+add_test(NAME current_call_test COMMAND current_call_test)
+set_tests_properties(current_call_test PROPERTIES TIMEOUT 30)
+
 # Add the Google Test dependency.
 include(FetchContent)
 FetchContent_Declare(

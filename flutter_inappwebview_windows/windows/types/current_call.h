@@ -1,6 +1,7 @@
 #ifndef FLUTTER_INAPPWEBVIEW_PLUGIN_CURRENT_CALL_H_
 #define FLUTTER_INAPPWEBVIEW_PLUGIN_CURRENT_CALL_H_
 
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -16,8 +17,12 @@ namespace flutter_inappwebview_plugin
     char channel[96];
     char method[64];
     uint64_t start_tick;
-    bool active;
+    // A full word avoids padding and invalid bool representations in snapshots.
+    uint64_t active;
   };
+
+  static_assert(sizeof(CurrentCall) == 96 + 64 + 2 * sizeof(uint64_t),
+    "CurrentCall snapshots must not contain padding");
 
   class CurrentCallRecorder
   {
@@ -28,14 +33,21 @@ namespace flutter_inappwebview_plugin
       const uint32_t seq = sequence_.load(std::memory_order_relaxed);
       sequence_.store(seq + 1, std::memory_order_relaxed);
       std::atomic_thread_fence(std::memory_order_release);
-      CopyBytes(&call_, &value);
+      // Atomic payload words make speculative snapshots legal in C++; volatile
+      // bytes would still race with readers, even when sequence_ rejects them.
+      uint64_t words[kWordCount]{};
+      std::memcpy(words, &value, sizeof(value));
+      for (size_t i = 0; i < kWordCount; ++i) {
+        words_[i].store(words[i], std::memory_order_relaxed);
+      }
       sequence_.store(seq + 2, std::memory_order_release);
     }
 
+    // Platform thread only: no writer can interleave this snapshot.
     CurrentCall Value() const
     {
       CurrentCall value;
-      CopyBytes(&value, &call_);
+      Load(&value);
       return value;
     }
 
@@ -45,27 +57,35 @@ namespace flutter_inappwebview_plugin
       for (int attempt = 0; attempt < 4; ++attempt) {
         const uint32_t before = sequence_.load(std::memory_order_acquire);
         if (before & 1) continue;
-        CopyBytes(out, &call_);
+        Load(out);
         std::atomic_thread_fence(std::memory_order_acquire);
         if (sequence_.load(std::memory_order_relaxed) != before) continue;
         out->channel[sizeof(out->channel) - 1] = '\0';
         out->method[sizeof(out->method) - 1] = '\0';
-        return out->active;
+        return out->active != 0;
       }
       return false;
     }
 
   private:
-    // Byte copies through volatile, so the compiler keeps them between the fences.
-    static void CopyBytes(void* to, const void* from)
+    static_assert(std::atomic<uint64_t>::is_always_lock_free,
+      "Hang diagnostics require lock-free payload reads");
+    static_assert(std::atomic<uint32_t>::is_always_lock_free,
+      "Hang diagnostics require lock-free sequence reads");
+    static constexpr size_t kWordCount =
+      (sizeof(CurrentCall) + sizeof(uint64_t) - 1) / sizeof(uint64_t);
+
+    void Load(CurrentCall* out) const
     {
-      auto* dst = static_cast<volatile char*>(to);
-      const auto* src = static_cast<const volatile char*>(from);
-      for (size_t i = 0; i < sizeof(CurrentCall); ++i) dst[i] = src[i];
+      uint64_t words[kWordCount];
+      for (size_t i = 0; i < kWordCount; ++i) {
+        words[i] = words_[i].load(std::memory_order_relaxed);
+      }
+      std::memcpy(out, words, sizeof(*out));
     }
 
     std::atomic<uint32_t> sequence_{ 0 };
-    CurrentCall call_{};
+    std::array<std::atomic<uint64_t>, kWordCount> words_{};
   };
 
   // The one recorder of the plugin DLL, read by its exported function.
