@@ -44,6 +44,9 @@ class UserContentController {
 
   // Plugin script management (for internal scripts like JS bridge)
   void addPluginScript(std::unique_ptr<PluginScript> pluginScript);
+  // Replaces the plugin scripts of the same group; affects documents created
+  // afterwards (WebKit never re-runs scripts in loaded documents).
+  void replacePluginScript(std::unique_ptr<PluginScript> pluginScript);
 
   // Script message handler (standard - no reply capability)
   void setScriptMessageHandler(ScriptMessageHandler handler);

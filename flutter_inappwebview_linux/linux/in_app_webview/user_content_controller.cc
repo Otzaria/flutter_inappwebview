@@ -241,6 +241,22 @@ void UserContentController::addPluginScript(std::unique_ptr<PluginScript> plugin
   plugin_scripts_.push_back(std::move(pluginScript));
 }
 
+void UserContentController::replacePluginScript(std::unique_ptr<PluginScript> pluginScript) {
+  if (pluginScript == nullptr || content_manager_ == nullptr) {
+    return;
+  }
+
+  const std::string groupName = pluginScript->groupName.value_or("");
+  plugin_scripts_.erase(
+      std::remove_if(plugin_scripts_.begin(), plugin_scripts_.end(),
+                     [&groupName](const std::unique_ptr<PluginScript>& script) {
+                       return script->groupName.value_or("") == groupName;
+                     }),
+      plugin_scripts_.end());
+  plugin_scripts_.push_back(std::move(pluginScript));
+  rebuildScripts();
+}
+
 void UserContentController::onScriptMessageReceived(WebKitUserContentManager* manager,
                                                     JSCValue* value, gpointer user_data) {
   auto* self = static_cast<UserContentController*>(user_data);

@@ -2197,8 +2197,8 @@ enum PlatformInAppWebViewControllerMethod {
   ///**Officially Supported Platforms/Implementations**:
   ///- iOS WKWebView 15.0+ ([Official API - WKWebView.setAllMediaPlaybackSuspended](https://developer.apple.com/documentation/webkit/wkwebview/3752242-setallmediaplaybacksuspended))
   ///- macOS WKWebView 12.0+ ([Official API - WKWebView.setAllMediaPlaybackSuspended](https://developer.apple.com/documentation/webkit/wkwebview/3752242-setallmediaplaybacksuspended))
-  ///- Linux WPE WebKit ([Official API - JavaScript HTMLMediaElement.pause()/play()](https://developer.mozilla.org/en-US/docs/Web/API/HTMLMediaElement)):
-  ///    - Uses JavaScript to suspend/resume all media elements
+  ///- Linux WPE WebKit ([Official API - webkit_web_view_set_is_muted and JavaScript](https://wpewebkit.org/reference/stable/wpe-webkit-2.0/method.WebView.set_is_muted.html)):
+  ///    - Mutes the page and uses a script injected into every frame to suspend Web Audio and media elements, deferring the page's play()/resume() until playback is resumed
   ///
   ///**Parameters - Officially Supported Platforms/Implementations**:
   ///- [suspended]: all platforms

@@ -3386,10 +3386,11 @@ abstract class PlatformInAppWebViewController extends PlatformInterface
         available: '12.0',
       ),
       LinuxPlatform(
-        apiName: 'JavaScript HTMLMediaElement.pause()/play()',
+        apiName: 'webkit_web_view_set_is_muted and JavaScript',
         apiUrl:
-            'https://developer.mozilla.org/en-US/docs/Web/API/HTMLMediaElement',
-        note: 'Uses JavaScript to suspend/resume all media elements',
+            'https://wpewebkit.org/reference/stable/wpe-webkit-2.0/method.WebView.set_is_muted.html',
+        note:
+            'Mutes the page and uses a script injected into every frame to suspend Web Audio and media elements, deferring the page's play()/resume() until playback is resumed',
       ),
     ],
   )
