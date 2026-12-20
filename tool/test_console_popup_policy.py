@@ -151,11 +151,17 @@ struct InAppWebView {
   std::shared_ptr<Settings> settings_ = std::make_shared<Settings>();
   bool has_console_message_listener_ = true;
   Channel* channel_delegate_;
-  std::vector<std::string> evaluations;
-  InAppWebView(UserContentController* content, Channel* channel)
-      : user_content_controller_(content), channel_delegate_(channel) {}
+  std::string media_suspension_controller_name_;
+  MediaSuspensionMuteState media_suspension_mute_state_;
+  std::vector<std::string> evaluations, media_evaluations;
+  InAppWebView(UserContentController* content, Channel* channel, const std::string& media)
+      : user_content_controller_(content), channel_delegate_(channel),
+        media_suspension_controller_name_(media) {}
   void evaluateJavascript(const std::string& text, std::nullopt_t, std::nullptr_t) {
-    evaluations.push_back(text);
+    // Media suspension state is applied on every load event as well; keep it
+    // apart so the console policy assertions see only console injections.
+    (text.find(media_suspension_controller_name_) == std::string::npos
+         ? evaluations : media_evaluations).push_back(text);
   }
   void HideAllPopups() {}
   std::optional<std::string> getUrl() { return "https://example.test/"; }
@@ -169,6 +175,32 @@ code += method('flutter_inappwebview_linux/linux/types/user_script.cc',
                'UserScript::UserScript(const std::optional<std::string>&')
 code += method('flutter_inappwebview_linux/linux/types/plugin_script.cc',
                'PluginScript::PluginScript(const std::string&')
+# Load events also apply the view's media suspension state (when the source has it).
+MEDIA_JS = 'flutter_inappwebview_linux/linux/plugin_scripts_js/media_playback_suspension_js.h'
+MUTE = 'flutter_inappwebview_linux/linux/in_app_webview/media_suspension_mute_state.h'
+try:
+    media_code = ''.join(
+        text[text.index(start):text.index('}  // namespace flutter_inappwebview_plugin')]
+        for text, start in [(source(MUTE), 'class MediaSuspensionMuteState'),
+                            (source(MEDIA_JS), 'class MediaPlaybackSuspensionJS')])
+except (OSError, subprocess.CalledProcessError):  # revisions before media suspension
+    media_code = r'''
+struct MediaSuspensionMuteState {
+  bool value = false;
+  bool suspended() const { return value; }
+  void setSuspended(bool suspended, bool) { value = suspended; }
+};
+struct MediaPlaybackSuspensionJS {
+  static std::string SET_SUSPENDED_JS_SOURCE(const std::string& name, bool suspended) {
+    return name + (suspended ? "(true)" : "(false)");
+  }
+};
+'''
+load_applies_media = 'MediaPlaybackSuspensionJS::SET_SUSPENDED_JS_SOURCE' in method(
+    VIEW, 'void InAppWebView::OnLoadChanged(')
+media_code += ('constexpr bool kLoadAppliesMedia = %s;\n'
+               % ('true' if load_applies_media else 'false'))
+code = code.replace('struct InAppWebView {', media_code + 'struct InAppWebView {', 1)
 console = source('flutter_inappwebview_linux/linux/plugin_scripts_js/console_log_js.h')
 code += console[console.index('class ConsoleLogJS'):
                 console.index('}  // namespace flutter_inappwebview_plugin')]
@@ -197,7 +229,8 @@ int main(int argc, char** argv) {
   popupContent.addPluginScript(ConsoleLogJS::CONSOLE_LOG_JS_PLUGIN_SCRIPT(std::nullopt));
   const auto initialScripts = shared.scripts;
   Channel parentChannel, popupChannel;
-  InAppWebView parent(&parentContent, &parentChannel), popup(&popupContent, &popupChannel);
+  InAppWebView parent(&parentContent, &parentChannel, "parent_media"),
+      popup(&popupContent, &popupChannel, "popup_media");
   WebKitWebView nativeView;
   auto unchanged = [&]() {
     require(shared.rebuilds == 0 && shared.scripts == initialScripts,
@@ -212,13 +245,22 @@ int main(int argc, char** argv) {
     for (const auto& script : shared.scripts) bootstrap += script + "\n";
     write(label + ".bootstrap.js", bootstrap);
     auto before = view.evaluations.size();
+    auto mediaBefore = view.media_evaluations.size();
+    const auto ownMediaState = MediaPlaybackSuspensionJS::SET_SUSPENDED_JS_SOURCE(
+        view.media_suspension_controller_name_, view.media_suspension_mute_state_.suspended());
     InAppWebView::OnLoadChanged(&nativeView, WEBKIT_LOAD_COMMITTED, &view);
     require(view.evaluations.size() == before + 1,
             "A committed document did not receive its own console policy");
+    require(!kLoadAppliesMedia || (view.media_evaluations.size() == mediaBefore + 1 &&
+                                   view.media_evaluations.back() == ownMediaState),
+            "A committed document did not receive its own media suspension state");
     write(label + ".commit.js", view.evaluations.back());
     InAppWebView::OnLoadChanged(&nativeView, WEBKIT_LOAD_FINISHED, &view);
     require(view.evaluations.size() == before + 2,
             "A finished document did not retry its own console policy");
+    require(!kLoadAppliesMedia || (view.media_evaluations.size() == mediaBefore + 2 &&
+                                   view.media_evaluations.back() == ownMediaState),
+            "A finished document did not retry its own media suspension state");
     write(label + ".finished.js", view.evaluations.back());
     std::string nativeLevels = "[";
     for (int64_t level = 0; level <= 4; ++level) {
@@ -230,6 +272,8 @@ int main(int argc, char** argv) {
     unchanged();
   };
 
+  // Only the popup is suspended: each view must still get its own state.
+  popup.media_suspension_mute_state_.setSuspended(true, false);
   popup.settings_->consoleMessageLevels = std::vector<int64_t>{3};
   popup.updateConsoleMessagePolicy();
   unchanged();
