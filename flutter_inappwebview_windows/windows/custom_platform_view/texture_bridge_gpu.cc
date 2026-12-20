@@ -32,7 +32,7 @@ namespace flutter_inappwebview_plugin
   struct TextureBridgeGpu::FrameLease {
     std::shared_ptr<SurfacePool> pool;
     size_t surface_index = 0;
-    FlutterDesktopGpuSurfaceDescriptor descriptor = {};
+    std::shared_ptr<FlutterDesktopGpuSurfaceDescriptor> descriptor;
   };
 
   struct TextureBridgeGpu::ComparerResources {
@@ -342,21 +342,25 @@ namespace flutter_inappwebview_plugin
       return nullptr;
     }
 
-    auto* lease = new FrameLease();
+    auto lease = std::make_unique<FrameLease>();
+    lease->descriptor = std::make_shared<FlutterDesktopGpuSurfaceDescriptor>();
     lease->pool = std::move(pool);
     lease->surface_index = lease->pool->published_surface;
     const auto& surface = lease->pool->surfaces[lease->surface_index];
-    lease->descriptor.struct_size = sizeof(FlutterDesktopGpuSurfaceDescriptor);
-    lease->descriptor.handle = surface.shared_handle;
-    lease->descriptor.width = lease->descriptor.visible_width =
+    auto& descriptor = *lease->descriptor;
+    descriptor.struct_size = sizeof(FlutterDesktopGpuSurfaceDescriptor);
+    descriptor.handle = surface.shared_handle;
+    descriptor.width = descriptor.visible_width =
       lease->pool->size.width;
-    lease->descriptor.height = lease->descriptor.visible_height =
+    descriptor.height = descriptor.visible_height =
       lease->pool->size.height;
-    lease->descriptor.format = kFlutterDesktopPixelFormatNone;
-    lease->descriptor.release_context = lease;
-    lease->descriptor.release_callback = ReleaseSurface;
+    descriptor.format = kFlutterDesktopPixelFormatNone;
+    descriptor.release_context = lease.get();
+    descriptor.release_callback = ReleaseSurface;
     lease->pool->surfaces[lease->surface_index].is_leased = true;
-    return &lease->descriptor;
+    last_descriptor_ = lease->descriptor;
+    lease.release();
+    return last_descriptor_.get();
   }
 
   void TextureBridgeGpu::ReleaseSurface(void* release_context)
