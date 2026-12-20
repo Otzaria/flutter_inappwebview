@@ -54,6 +54,7 @@
 #include "../plugin_scripts_js/intercept_fetch_request_js.h"
 #include "../plugin_scripts_js/javascript_bridge_js.h"
 #include "../plugin_scripts_js/on_load_resource_js.h"
+#include "../plugin_scripts_js/media_playback_suspension_js.h"
 #include "../plugin_scripts_js/print_interception_js.h"
 #include "../plugin_scripts_js/web_message_channel_js.h"
 #include "../plugin_scripts_js/web_message_listener_js.h"
@@ -246,6 +247,9 @@ InAppWebView::InAppWebView(FlPluginRegistrar* registrar, FlBinaryMessenger* mess
   has_console_message_listener_ = params.hasConsoleMessageListener;
   if (settings_) javaScriptOriginPolicy_.configure(settings_->javaScriptHandlersOriginAllowList);
   js_bridge_secret_ = GenerateRandomSecret();
+  // Related popup views share a user-content manager. Use one neutral,
+  // idempotent bootstrap, with each view applying its own state at commit.
+  media_suspension_controller_name_ = "_flutter_inappwebview_media_playback";
   
   if (params.windowId.has_value()) {
     window_id_ = params.windowId.value();
@@ -1030,6 +1034,13 @@ void InAppWebView::PrepareAndAddUserScripts() {
   if (settings_) {
     javaScriptBridgeEnabled = settings_->javaScriptBridgeEnabled;
   }
+
+  // === Add Media Playback Suspension Script ===
+  // Backs setAllMediaPlaybackSuspended, so it does not depend on the bridge and
+  // runs in every frame of every origin.
+  user_content_controller_->addPluginScript(
+      MediaPlaybackSuspensionJS::MEDIA_PLAYBACK_SUSPENSION_JS_PLUGIN_SCRIPT(
+          media_suspension_controller_name_, false));
 
   if (!javaScriptBridgeEnabled) {
     return;
@@ -4341,6 +4352,20 @@ void InAppWebView::OnLoadChanged(WebKitWebView* web_view, WebKitLoadEvent load_e
   if (!WEBKIT_IS_WEB_VIEW(web_view)) {
     return;
   }
+
+  if (load_event == WEBKIT_LOAD_COMMITTED) {
+    // Cancel the old document's calls before enqueueing the new state update.
+    self->pending_java_script_calls_->cancelAll();
+  }
+  if (load_event == WEBKIT_LOAD_COMMITTED || load_event == WEBKIT_LOAD_FINISHED) {
+    // Shared content managers must never embed one view's suspension state in
+    // future scripts. Also restores the current state on back/forward pages.
+    // FINISHED retries when COMMITTED preceded the document-start bootstrap.
+    self->evaluateJavascript(MediaPlaybackSuspensionJS::SET_SUSPENDED_JS_SOURCE(
+                                 self->media_suspension_controller_name_,
+                                 self->media_suspension_mute_state_.suspended()),
+                             std::nullopt, nullptr);
+  }
   
   if (self->channel_delegate_ == nullptr) {
     return;
@@ -4359,8 +4384,6 @@ void InAppWebView::OnLoadChanged(WebKitWebView* web_view, WebKitLoadEvent load_e
       // Redirects are handled internally by WebKit
       break;
     case WEBKIT_LOAD_COMMITTED:
-      // Only committed replacement documents cancel; same-document navigation does not.
-      self->pending_java_script_calls_->cancelAll();
       // Each navigation starts with the shared, neutral console bootstrap.
       // Push this view's policy without rewriting a sibling's future scripts.
       self->updateConsoleMessagePolicy();
@@ -6659,39 +6682,21 @@ void InAppWebView::pauseAllMediaPlayback() {
 
 void InAppWebView::setAllMediaPlaybackSuspended(bool suspended) {
   if (webview_ == nullptr) return;
-  
-  // Suspend or resume all media elements
-  // When suspended=true, pause all and mark with a data attribute
-  // When suspended=false, resume only those that were playing before
-  std::string script;
-  if (suspended) {
-    script = R"(
-      (function() {
-        var mediaElements = document.querySelectorAll('audio, video');
-        mediaElements.forEach(function(el) {
-          if (!el.paused) {
-            el.dataset.wasPlaying = 'true';
-            el.pause();
-          } else {
-            el.dataset.wasPlaying = 'false';
-          }
-        });
-      })();
-    )";
-  } else {
-    script = R"(
-      (function() {
-        var mediaElements = document.querySelectorAll('audio, video');
-        mediaElements.forEach(function(el) {
-          if (el.dataset.wasPlaying === 'true') {
-            el.play().catch(function() {});
-            delete el.dataset.wasPlaying;
-          }
-        });
-      })();
-    )";
+
+  // WPE WebKit has no WKWebView.setAllMediaPlaybackSuspended equivalent:
+  // MediaPlaybackSuspensionJS suspends Web Audio and media elements in every
+  // frame and defers the page's play()/resume() until playback is resumed.
+  // The page is also muted meanwhile, for audio the script cannot reach.
+  const std::optional<bool> webkitMuted = media_suspension_mute_state_.setSuspended(
+      suspended, webkit_web_view_get_is_muted(webview_) == TRUE);
+  if (webkitMuted.has_value()) {
+    webkit_web_view_set_is_muted(webview_, *webkitMuted ? TRUE : FALSE);
   }
-  evaluateJavascript(script, std::nullopt, nullptr);
+
+  // Current documents: the main frame applies it and forwards it to its frames.
+  evaluateJavascript(MediaPlaybackSuspensionJS::SET_SUSPENDED_JS_SOURCE(
+                         media_suspension_controller_name_, suspended),
+                     std::nullopt, nullptr);
 }
 
 void InAppWebView::closeAllMediaPresentations() {
@@ -6730,6 +6735,20 @@ void InAppWebView::requestMediaPlaybackState(std::function<void(int)> callback) 
   // This is more accurate than JavaScript as it's tracked at the browser level
   // Returns: 0 = NONE, 1 = PAUSED, 2 = SUSPENDED, 3 = PLAYING
   
+  if (media_suspension_mute_state_.suspended()) {
+    // Like WebKit: while suspended, existing media is reported as SUSPENDED.
+    callAsyncJavaScript(
+        MediaPlaybackSuspensionJS::HAS_MEDIA_JS_SOURCE(media_suspension_controller_name_),
+        "{}", {}, std::nullopt, [callback](const std::string& result) {
+          const auto reply = nlohmann::json::parse(result, nullptr, false);
+          const bool hasMedia = reply.is_object() && reply.contains("value") &&
+                                reply["value"].is_number_integer() && reply["value"] == 1 &&
+                                reply.contains("error") && reply["error"].is_null();
+          callback(hasMedia ? 2 : 0);  // SUSPENDED : NONE (also on navigation/disposal)
+        });
+    return;
+  }
+
   gboolean isPlayingAudio = webkit_web_view_is_playing_audio(webview_);
   
   if (isPlayingAudio) {
@@ -6738,25 +6757,13 @@ void InAppWebView::requestMediaPlaybackState(std::function<void(int)> callback) 
     return;
   }
   
-  // If not playing, use JavaScript to determine if we have media elements
-  // and whether they are paused normally or suspended via our API
+  // If not playing, use JavaScript to determine if we have paused media elements
   const char* script = R"(
     (function() {
       var mediaElements = document.querySelectorAll('audio, video');
-      if (mediaElements.length === 0) {
-        return 0; // NONE - no media elements
+      for (var i = 0; i < mediaElements.length; i++) {
+        if (mediaElements[i].paused || mediaElements[i].ended) return 1; // PAUSED
       }
-      var hasSuspended = false;
-      var hasPaused = false;
-      mediaElements.forEach(function(el) {
-        if (el.dataset.wasPlaying === 'true') {
-          hasSuspended = true;
-        } else if (el.paused || el.ended) {
-          hasPaused = true;
-        }
-      });
-      if (hasSuspended) return 2; // SUSPENDED (paused via setAllMediaPlaybackSuspended)
-      if (hasPaused) return 1; // PAUSED (normal pause)
       return 0; // NONE
     })();
   )";
@@ -6862,15 +6869,20 @@ bool InAppWebView::isPlayingAudio() const {
 bool InAppWebView::isMuted() const {
   if (webview_ == nullptr) return false;
   
-  // WPE WebKit 2.30+
-  return webkit_web_view_get_is_muted(webview_) == TRUE;
+  // WPE WebKit 2.30+. While media playback is suspended the page is muted by
+  // setAllMediaPlaybackSuspended; report the app's own mute state instead.
+  return media_suspension_mute_state_.reportedMuted(webkit_web_view_get_is_muted(webview_) == TRUE);
 }
 
 void InAppWebView::setMuted(bool muted) {
   if (webview_ == nullptr) return;
   
-  // WPE WebKit 2.30+
-  webkit_web_view_set_is_muted(webview_, muted ? TRUE : FALSE);
+  // WPE WebKit 2.30+. While media playback is suspended the request is kept
+  // and applied on resume.
+  const std::optional<bool> webkitMuted = media_suspension_mute_state_.setRequestedMuted(muted);
+  if (webkitMuted.has_value()) {
+    webkit_web_view_set_is_muted(webview_, *webkitMuted ? TRUE : FALSE);
+  }
 }
 
 // === Web Process Control ===

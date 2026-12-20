@@ -71,6 +71,7 @@
 #include "in_app_webview_settings.h"
 #include "deferred_post_url_script.h"
 #include "javascript_origin_policy.h"
+#include "media_suspension_mute_state.h"
 #include "pending_webkit_javascript_calls.h"
 #include "webview_creation_error.h"
 
@@ -619,6 +620,11 @@ class InAppWebView : public TextureWebViewApi {
 
   // JavaScript bridge secret for security
   std::string js_bridge_secret_;
+
+  // setAllMediaPlaybackSuspended: per-document controller (a shared neutral
+  // bootstrap for related popup views) and this view's mute bookkeeping.
+  std::string media_suspension_controller_name_;
+  MediaSuspensionMuteState media_suspension_mute_state_;
 
   // Window ID for multi-window support
   std::optional<int64_t> window_id_;
