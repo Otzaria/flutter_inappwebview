@@ -247,7 +247,9 @@ InAppWebView::InAppWebView(FlPluginRegistrar* registrar, FlBinaryMessenger* mess
   has_console_message_listener_ = params.hasConsoleMessageListener;
   if (settings_) javaScriptOriginPolicy_.configure(settings_->javaScriptHandlersOriginAllowList);
   js_bridge_secret_ = GenerateRandomSecret();
-  media_suspension_controller_name_ = "_flutter_inappwebview_media_" + GenerateRandomSecret(16);
+  // Related popup views share a user-content manager. Use one neutral,
+  // idempotent bootstrap, with each view applying its own state at commit.
+  media_suspension_controller_name_ = "_flutter_inappwebview_media_playback";
   
   if (params.windowId.has_value()) {
     window_id_ = params.windowId.value();
@@ -1038,7 +1040,7 @@ void InAppWebView::PrepareAndAddUserScripts() {
   // runs in every frame of every origin.
   user_content_controller_->addPluginScript(
       MediaPlaybackSuspensionJS::MEDIA_PLAYBACK_SUSPENSION_JS_PLUGIN_SCRIPT(
-          media_suspension_controller_name_, media_suspension_mute_state_.suspended()));
+          media_suspension_controller_name_, false));
 
   if (!javaScriptBridgeEnabled) {
     return;
@@ -4350,6 +4352,20 @@ void InAppWebView::OnLoadChanged(WebKitWebView* web_view, WebKitLoadEvent load_e
   if (!WEBKIT_IS_WEB_VIEW(web_view)) {
     return;
   }
+
+  if (load_event == WEBKIT_LOAD_COMMITTED) {
+    // Cancel the old document's calls before enqueueing the new state update.
+    self->pending_java_script_calls_->cancelAll();
+  }
+  if (load_event == WEBKIT_LOAD_COMMITTED || load_event == WEBKIT_LOAD_FINISHED) {
+    // Shared content managers must never embed one view's suspension state in
+    // future scripts. Also restores the current state on back/forward pages.
+    // FINISHED retries when COMMITTED preceded the document-start bootstrap.
+    self->evaluateJavascript(MediaPlaybackSuspensionJS::SET_SUSPENDED_JS_SOURCE(
+                                 self->media_suspension_controller_name_,
+                                 self->media_suspension_mute_state_.suspended()),
+                             std::nullopt, nullptr);
+  }
   
   if (self->channel_delegate_ == nullptr) {
     return;
@@ -4368,8 +4384,6 @@ void InAppWebView::OnLoadChanged(WebKitWebView* web_view, WebKitLoadEvent load_e
       // Redirects are handled internally by WebKit
       break;
     case WEBKIT_LOAD_COMMITTED:
-      // Only committed replacement documents cancel; same-document navigation does not.
-      self->pending_java_script_calls_->cancelAll();
       // Each navigation starts with the shared, neutral console bootstrap.
       // Push this view's policy without rewriting a sibling's future scripts.
       self->updateConsoleMessagePolicy();
@@ -6673,18 +6687,10 @@ void InAppWebView::setAllMediaPlaybackSuspended(bool suspended) {
   // MediaPlaybackSuspensionJS suspends Web Audio and media elements in every
   // frame and defers the page's play()/resume() until playback is resumed.
   // The page is also muted meanwhile, for audio the script cannot reach.
-  const bool changed = suspended != media_suspension_mute_state_.suspended();
   const std::optional<bool> webkitMuted = media_suspension_mute_state_.setSuspended(
       suspended, webkit_web_view_get_is_muted(webview_) == TRUE);
   if (webkitMuted.has_value()) {
     webkit_web_view_set_is_muted(webview_, *webkitMuted ? TRUE : FALSE);
-  }
-
-  // Documents created from now on (navigation, new iframes) start in this state.
-  if (changed && user_content_controller_ != nullptr) {
-    user_content_controller_->replacePluginScript(
-        MediaPlaybackSuspensionJS::MEDIA_PLAYBACK_SUSPENSION_JS_PLUGIN_SCRIPT(
-            media_suspension_controller_name_, suspended));
   }
 
   // Current documents: the main frame applies it and forwards it to its frames.
@@ -6731,10 +6737,14 @@ void InAppWebView::requestMediaPlaybackState(std::function<void(int)> callback) 
   
   if (media_suspension_mute_state_.suspended()) {
     // Like WebKit: while suspended, existing media is reported as SUSPENDED.
-    evaluateJavascript(
+    callAsyncJavaScript(
         MediaPlaybackSuspensionJS::HAS_MEDIA_JS_SOURCE(media_suspension_controller_name_),
-        std::nullopt, [callback](const std::optional<std::string>& result) {
-          callback(result.has_value() && *result == "1" ? 2 : 0);  // SUSPENDED : NONE
+        "{}", {}, std::nullopt, [callback](const std::string& result) {
+          const auto reply = nlohmann::json::parse(result, nullptr, false);
+          const bool hasMedia = reply.is_object() && reply.contains("value") &&
+                                reply["value"].is_number_integer() && reply["value"] == 1 &&
+                                reply.contains("error") && reply["error"].is_null();
+          callback(hasMedia ? 2 : 0);  // SUSPENDED : NONE (also on navigation/disposal)
         });
     return;
   }

@@ -621,8 +621,8 @@ class InAppWebView : public TextureWebViewApi {
   // JavaScript bridge secret for security
   std::string js_bridge_secret_;
 
-  // setAllMediaPlaybackSuspended: name of the per-frame JavaScript controller
-  // (random, so pages cannot guess it) and the page mute bookkeeping.
+  // setAllMediaPlaybackSuspended: per-document controller (a shared neutral
+  // bootstrap for related popup views) and this view's mute bookkeeping.
   std::string media_suspension_controller_name_;
   MediaSuspensionMuteState media_suspension_mute_state_;
 

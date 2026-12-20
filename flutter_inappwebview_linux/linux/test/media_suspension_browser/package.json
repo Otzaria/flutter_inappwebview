@@ -1,0 +1,10 @@
+{
+  "name": "linux-media-suspension-browser-tests",
+  "private": true,
+  "scripts": {
+    "test": "node --test media_playback_suspension.test.js"
+  },
+  "devDependencies": {
+    "playwright": "1.66.1"
+  }
+}
