@@ -22,6 +22,7 @@
 #include "../webview_environment/webview_environment.h"
 #include "in_app_webview_settings.h"
 #include "javascript_origin_rules.h"
+#include "main_frame_navigation_tracker.h"
 #include "user_content_controller.h"
 #include "webview_lifecycle_state.h"
 #include "webview_visibility_state.h"
@@ -345,6 +346,9 @@ namespace flutter_inappwebview_plugin
     bool javaScriptBridgeEnabled = true;
     std::map<UINT64, std::shared_ptr<NavigationAction>> navigationActions_ = {};
     std::shared_ptr<NavigationAction> lastNavigationAction_;
+    // Which request is the top-level document, and which navigations the app
+    // cancelled on purpose (not load failures).
+    MainFrameNavigationTracker mainFrameNavigations_;
     bool isLoading_ = false;
     std::string pageFrameId_;
     std::map<std::string, std::pair<wil::com_ptr<ICoreWebView2DevToolsProtocolEventReceiver>, EventRegistrationToken>> devToolsProtocolEventListener_ = {};
