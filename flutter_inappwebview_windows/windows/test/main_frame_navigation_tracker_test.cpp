@@ -99,6 +99,64 @@ static void clear_drops_marks() {
   assert(!t.onNavigationCompleted(30));
 }
 
+static void late_policy_replies_do_not_resurrect_completed_navigations() {
+  MainFrameNavigationTracker t;
+  for (uint64_t id = 1; id <= 10000; ++id) {
+    t.onNavigationStarting(id, "https://example.com/");
+    assert(!t.onNavigationCompleted(id));
+    t.markCancelledByPolicy(id);
+    assert(!t.isCancelledByPolicy(id));
+    assert(!t.pendingNavigationId());
+  }
+}
+
+static void overlapping_requests_keep_their_own_identity() {
+  MainFrameNavigationTracker t;
+  t.onNavigationStarting(1, "https://a.example/");
+  t.onNavigationStarting(2, "https://b.example/");
+  assert(t.navigationIdForMainFrameRequest("https://a.example/") == 1);
+  assert(t.matchDocumentRequest("https://a.example/") == 1);
+  assert(t.matchDocumentRequest("https://b.example/") == 2);
+  t.markCancelledByPolicy(1);
+  t.unmarkCancelledByPolicy(1);  // Fetch.failRequest failed.
+  assert(!t.onNavigationCompleted(1));
+  assert(t.navigationIdForMainFrameRequest("https://b.example/") == 2);
+  t.onNavigationStarting(3, "https://b.example/");
+  assert(!t.navigationIdForMainFrameRequest("https://b.example/"));
+  std::optional<bool> main;
+  assert(!t.matchDocumentRequest("https://b.example/", "document", &main));
+  assert(main == true);  // Known frame, ambiguous navigation identity.
+  t.onNavigationCompleted(2);
+  assert(t.navigationIdForMainFrameRequest("https://b.example/") == 3);
+  t.markCancelledByPolicy(3);
+  t.onNavigationStarting(3, "https://redirect.example/");
+  assert(!t.isCancelledByPolicy(3));
+  t.onNavigationCompleted(3);
+  t.unmarkCancelledByPolicy(3);
+  assert(!t.pendingNavigationId());
+}
+
+static void iframe_cannot_consume_the_main_document_match() {
+  MainFrameNavigationTracker t;
+  std::optional<bool> main;
+  t.onNavigationStarting(1, "https://example.com/");
+  t.onFrameNavigationStarting(2, "https://example.com/");
+  assert(!t.matchDocumentRequest("https://example.com/", "iframe", &main));
+  assert(main == false);
+  assert(!t.matchDocumentRequest("https://example.com/", "", &main));
+  assert(!main.has_value());  // Same URL, no frame information: unknown.
+  assert(t.matchDocumentRequest("https://example.com/", "document", &main) == 1);
+  assert(main == true);
+  t.onFrameNavigationCompleted(2);
+  t.onNavigationCompleted(1);
+  t.onNavigationStarting(3, "file:///C:/index.html");
+  t.onFrameNavigationStarting(4, "file:///C:/index.html");
+  assert(!t.matchDocumentRequest("file:///C:/index.html", "", &main));
+  assert(!main.has_value());
+  t.onFrameNavigationCompleted(4);
+  assert(t.matchDocumentRequest("file:///C:/index.html", "", &main) == 3);
+}
+
 int main() {
   normalizes_uris();
   direct_navigation_cancelled_by_policy();
@@ -107,6 +165,9 @@ int main() {
   two_nearby_cancels();
   real_failure_while_block_pending();
   clear_drops_marks();
+  late_policy_replies_do_not_resurrect_completed_navigations();
+  overlapping_requests_keep_their_own_identity();
+  iframe_cannot_consume_the_main_document_match();
   std::puts("main_frame_navigation_tracker_test: OK");
   return 0;
 }

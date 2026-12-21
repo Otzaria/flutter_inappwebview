@@ -2,6 +2,7 @@ name: Windows main-frame navigation cancel
 on:
   pull_request:
     paths:
+      - 'flutter_inappwebview_windows/windows/in_app_webview/in_app_webview.cpp'
       - 'flutter_inappwebview_windows/windows/in_app_webview/main_frame_navigation_tracker.h'
       - 'flutter_inappwebview_windows/windows/test/main_frame_navigation_tracker_test.cpp'
       - '.github/workflows/windows-navigation-cancel.yaml'

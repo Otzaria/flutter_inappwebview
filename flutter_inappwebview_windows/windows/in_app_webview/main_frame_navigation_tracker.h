@@ -4,75 +4,103 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
+#include <map>
 #include <optional>
-#include <set>
 #include <string>
 
 namespace flutter_inappwebview_plugin {
 
-// Ties WebResourceRequested and the CDP Fetch gate to the main-frame
-// navigation that WebView2 is running, so that:
-//  - only the top-level document request of that navigation is reported to
-//    Dart as isForMainFrame=true (WebResourceRequested has no frame info;
-//    iframes, fetch/XHR and sub-resources are reported as false);
-//  - a navigation that the app cancelled on purpose (the interceptor answered
-//    the main-frame document with 204 No Content, or shouldOverrideUrlLoading
-//    cancelled the main-frame document) is recognised in NavigationCompleted by
-//    its NavigationId and is not reported to Dart as a load failure.
-//
-// NavigationStarting is raised for the main frame only (iframes raise
-// FrameNavigationStarting), before the document request is sent, and again with
-// the same NavigationId for every server redirect. All calls happen on the
-// WebView2 UI thread.
+// WebResourceRequested has no frame id. Use the browser's fetch destination
+// when present, and otherwise exclude known subframe navigations. Ambiguous
+// document requests remain unknown rather than borrowing a newer navigation's
+// identity. All access is on the WebView2 UI thread.
 class MainFrameNavigationTracker {
  public:
-  // NavigationStarting: a new main-frame navigation, or a redirect step of the
-  // current one (same id, new uri).
-  void onNavigationStarting(uint64_t navigationId, const std::string& uri) {
-    pending_ = Pending{navigationId, normalize(uri), false};
+  void onNavigationStarting(uint64_t id, const std::string& uri) {
+    auto& navigation = navigations_[id];
+    navigation.uri = normalize(uri);
+    navigation.documentRequestSeen = false;
+    navigation.cancelledByPolicy = false;
   }
 
-  // WebResourceRequested with COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT.
-  // Returns the NavigationId when this is the top-level document request of the
-  // pending navigation step (the first document request for its uri), and
-  // nullopt for iframe documents and anything else.
-  std::optional<uint64_t> matchDocumentRequest(const std::string& uri) {
-    if (!pending_ || pending_->documentRequestSeen ||
-        normalize(uri) != pending_->uri) {
+  void onFrameNavigationStarting(uint64_t id, const std::string& uri) {
+    frameNavigations_[id] = normalize(uri);
+  }
+
+  void onFrameNavigationCompleted(uint64_t id) {
+    frameNavigations_.erase(id);
+  }
+
+  // CDP already supplies frame identity. Correlate by URI among ALL active
+  // navigations, never by the most recently started navigation.
+  std::optional<uint64_t> navigationIdForMainFrameRequest(const std::string& uri) const {
+    const auto normalized = normalize(uri);
+    std::optional<uint64_t> match;
+    for (const auto& entry : navigations_) {
+      if (entry.second.uri != normalized) continue;
+      if (match) return std::nullopt;
+      match = entry.first;
+    }
+    return match;
+  }
+
+  std::optional<uint64_t> matchDocumentRequest(const std::string& uri,
+      const std::string& destination = "", std::optional<bool>* isMainFrame = nullptr) {
+    if (isMainFrame) *isMainFrame = destination == "document";
+    if (!destination.empty() && destination != "document") return std::nullopt;
+    const auto normalized = normalize(uri);
+    const auto id = navigationIdForMainFrameRequest(uri);
+    if (!id) {
+      if (isMainFrame) *isMainFrame = destination == "document"
+          ? std::optional<bool>{true} : std::nullopt;
       return std::nullopt;
     }
-    pending_->documentRequestSeen = true;
-    return pending_->navigationId;
-  }
-
-  // The id of the main-frame navigation in progress, if any.
-  std::optional<uint64_t> pendingNavigationId() const {
-    if (!pending_) return std::nullopt;
-    return pending_->navigationId;
-  }
-
-  // The app cancelled this navigation on purpose.
-  void markCancelledByPolicy(uint64_t navigationId) {
-    cancelledByPolicy_.insert(navigationId);
-  }
-
-  bool isCancelledByPolicy(uint64_t navigationId) const {
-    return cancelledByPolicy_.count(navigationId) > 0;
-  }
-
-  // NavigationCompleted. Returns true when this completion is the result of a
-  // cancel by the app (so it must not be reported as a load failure). Consumes
-  // the mark: a later navigation never inherits it.
-  bool onNavigationCompleted(uint64_t navigationId) {
-    if (pending_ && pending_->navigationId == navigationId) {
-      pending_.reset();
+    if (destination.empty()) {
+      for (const auto& frame : frameNavigations_) {
+        if (frame.second == normalized) {
+          if (isMainFrame) *isMainFrame = std::nullopt;
+          return std::nullopt;
+        }
+      }
     }
-    return cancelledByPolicy_.erase(navigationId) > 0;
+    auto& navigation = navigations_.at(*id);
+    if (navigation.documentRequestSeen && destination.empty()) return std::nullopt;
+    navigation.documentRequestSeen = true;
+    if (isMainFrame) *isMainFrame = true;
+    return id;
+  }
+
+  // Only used to observe whether there is a single active navigation.
+  std::optional<uint64_t> pendingNavigationId() const {
+    if (navigations_.size() != 1) return std::nullopt;
+    return navigations_.begin()->first;
+  }
+
+  void markCancelledByPolicy(uint64_t id) {
+    const auto navigation = navigations_.find(id);
+    // A reply from Dart can arrive after completion. Never resurrect it.
+    if (navigation != navigations_.end()) navigation->second.cancelledByPolicy = true;
+  }
+
+  void unmarkCancelledByPolicy(uint64_t id) {
+    const auto navigation = navigations_.find(id);
+    if (navigation != navigations_.end()) navigation->second.cancelledByPolicy = false;
+  }
+
+  bool isCancelledByPolicy(uint64_t id) const {
+    const auto navigation = navigations_.find(id);
+    return navigation != navigations_.end() && navigation->second.cancelledByPolicy;
+  }
+
+  bool onNavigationCompleted(uint64_t id) {
+    const bool cancelled = isCancelledByPolicy(id);
+    navigations_.erase(id);
+    return cancelled;
   }
 
   void clear() {
-    pending_.reset();
-    cancelledByPolicy_.clear();
+    navigations_.clear();
+    frameNavigations_.clear();
   }
 
   // The request uri carries no fragment, NavigationStarting does. Chromium
@@ -98,12 +126,12 @@ class MainFrameNavigationTracker {
 
  private:
   struct Pending {
-    uint64_t navigationId;
     std::string uri;
-    bool documentRequestSeen;
+    bool documentRequestSeen = false;
+    bool cancelledByPolicy = false;
   };
-  std::optional<Pending> pending_;
-  std::set<uint64_t> cancelledByPolicy_;
+  std::map<uint64_t, Pending> navigations_;
+  std::map<uint64_t, std::string> frameNavigations_;
 };
 
 }  // namespace flutter_inappwebview_plugin
