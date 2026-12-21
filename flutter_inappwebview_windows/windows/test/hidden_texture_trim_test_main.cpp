@@ -85,6 +85,23 @@ void GpuLeaseRetryAndAllocationFailure() {
   Release(resumed);
 }
 
+void GpuDescriptorDimensionsOutliveTheHandleRelease() {
+  GraphicsContext context;
+  TextureBridgeGpu bridge(&context, nullptr);
+  Require(bridge.Start(), "GPU start failed");
+  Require(bridge.AcceptFrame(Frame(19, 17, 7)), "Frame was not published");
+  const auto* descriptor = bridge.GetSurfaceDescriptor(19, 17);
+  std::weak_ptr<TextureBridgeGpu::SurfacePool> pool = bridge.surface_pool_;
+  Release(descriptor);
+  bridge.Stop();
+  Require(pool.expired(), "Retaining metadata also retained the released GPU pool");
+  // Flutter's Skia backend releases the handle in CreateOrUpdateTexture,
+  // then reads these fields in PopulateTexture on the same raster call.
+  Require(descriptor->struct_size == sizeof(FlutterDesktopGpuSurfaceDescriptor) &&
+    descriptor->visible_width == 19 && descriptor->visible_height == 17,
+    "Handle release invalidated the descriptor before Flutter read its dimensions");
+}
+
 void GpuShortHideHasNoReallocationAndLongHideDoesNotLockRaster() {
   GraphicsContext context;
   TextureBridgeGpu bridge(&context, nullptr);
@@ -373,6 +390,7 @@ int main() {
   using namespace flutter_inappwebview_plugin::test;
   try {
     GpuLeaseRetryAndAllocationFailure();
+    GpuDescriptorDimensionsOutliveTheHandleRelease();
     GpuShortHideHasNoReallocationAndLongHideDoesNotLockRaster();
     GpuResizeAndDisposeWithOutstandingConsumers();
     GpuNoPublishedFrameCanDetachBothSlots();
@@ -384,7 +402,7 @@ int main() {
     InitialStartCannotUndoReentrantStopOrVisibilityChange();
     SessionStartHandlesFailureStopAndReplacement();
     GpuSuspendAndStopReleaseOutsideBridgeLock();
-    std::cout << "12 production bridge lifecycle/ownership tests passed (platform doubles)\n";
+    std::cout << "13 production bridge lifecycle/ownership tests passed (platform doubles)\n";
     return 0;
   }
   catch (const std::exception& error) {

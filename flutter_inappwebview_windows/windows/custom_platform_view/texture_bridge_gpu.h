@@ -44,6 +44,10 @@ namespace flutter_inappwebview_plugin
     struct SurfacePool;
     struct FrameLease;
 
+    // Skia reads dimensions after releasing the handle. Keep the latest
+    // descriptor until the next raster callback, without retaining its GPU pool.
+    std::shared_ptr<FlutterDesktopGpuSurfaceDescriptor> last_descriptor_;
+
     // Flutter samples a buffer from this pool. A buffer is selected only when
     // it is not leased to Flutter; leases retain the pool through shutdown.
     std::shared_ptr<SurfacePool> surface_pool_;

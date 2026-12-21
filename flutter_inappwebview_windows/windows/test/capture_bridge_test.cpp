@@ -66,8 +66,14 @@ bool HasImage(Bridge& bridge, GraphicsContext& graphics, UINT width,
     context->Unmap(pixel.get(), 0);
     return matches;
   };
-  const auto release = defer(frame->release_context, frame->release_callback);
-  return read_pixel();
+  bool matches;
+  {
+    const auto release = defer(frame->release_context, frame->release_callback);
+    matches = read_pixel();
+  }
+  // Match Skia: read descriptor dimensions after opening/releasing its handle.
+  return matches && frame->struct_size == sizeof(FlutterDesktopGpuSurfaceDescriptor) &&
+    frame->visible_width == width && frame->visible_height == height;
 }
 #else
 using Bridge = TextureBridgeFallback;
