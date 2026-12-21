@@ -18,6 +18,13 @@ def main():
     environment['G_DEBUG'] = 'fatal-criticals'
     environment['LIBGL_ALWAYS_SOFTWARE'] = '1'
     with tempfile.TemporaryDirectory(prefix='gtk-wpe-input-test-') as directory:
+        conversion = Path(directory) / 'deletion'
+        glib_flags = shlex.split(subprocess.check_output(
+            ['pkg-config', '--cflags', '--libs', 'glib-2.0'], text=True))
+        subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++17', '-Wall',
+                        '-Wextra', '-Werror', str(test / 'input_method_deletion_test.cc'),
+                        *glib_flags, '-o', str(conversion)], check=True)
+        subprocess.run([str(conversion)], check=True)
         for define, backend in [('HAVE_WPE_PLATFORM', 'wpe-platform-2.0'),
                                 ('HAVE_WPE_BACKEND_LEGACY', 'wpebackend-fdo-1.0')]:
             modules = ['gtk+-3.0', 'wpe-webkit-2.0', backend]

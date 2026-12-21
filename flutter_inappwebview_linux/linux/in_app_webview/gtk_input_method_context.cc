@@ -1,4 +1,5 @@
 #include "gtk_input_method_context.h"
+#include "input_method_deletion.h"
 
 #include <cmath>
 #include <initializer_list>
@@ -23,6 +24,7 @@ struct GtkWebKitInputMethodContext {
   double offset_y;
   gchar* surrounding;
   guint cursor_index;
+  guint selection_index;
 };
 
 struct GtkWebKitInputMethodContextClass {
@@ -251,11 +253,12 @@ static void gtk_webkit_input_method_context_class_init(GtkWebKitInputMethodConte
     UpdateCursor(Cast(context));
   };
   im->notify_surrounding = +[](WebKitInputMethodContext* context, const gchar* text,
-                               guint length, guint cursor, guint) {
+                               guint length, guint cursor, guint selection) {
     auto* self = Cast(context);
     g_free(self->surrounding);
     self->surrounding = g_strndup(text, length);
     self->cursor_index = cursor;
+    self->selection_index = selection;
     if (webkit_input_method_context_get_input_purpose(context) == WEBKIT_INPUT_PURPOSE_PASSWORD) {
       ClearSurrounding(self);
     }
@@ -318,7 +321,10 @@ WebKitInputMethodContext* CreateGtkInputMethodContext(GtkWidget* host, GtkIMCont
       G_CALLBACK(+[](GtkIMContext*, gint offset, gint count, gpointer data) -> gboolean {
         auto* self = static_cast<GtkWebKitInputMethodContext*>(data);
         if (!self->active || count < 0) return FALSE;
-        g_signal_emit_by_name(self, "delete-surrounding", offset, static_cast<guint>(count));
+        const auto deletion = ConvertInputMethodDeletion(self->surrounding,
+            self->cursor_index, self->selection_index, offset, count);
+        if (!deletion) return FALSE;
+        g_signal_emit_by_name(self, "delete-surrounding", deletion->offset, deletion->count);
         return TRUE;
       }), self);
   g_signal_connect(self, "notify::input-purpose", G_CALLBACK(UpdateInputProperties), self);

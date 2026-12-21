@@ -215,7 +215,10 @@ static void TestBridge() {
   }), &deletion);
   Require(gtk_im_context_delete_surrounding(GTK_IM_CONTEXT(input), -2, 1),
           "GTK surrounding deletion not accepted");
-  Require(deletion.offset == -2 && deletion.count == 1, "Surrounding deletion offsets changed");
+  Require(deletion.offset == -3 && deletion.count == 1, "Deletion offset must count UTF-16 units");
+  Require(gtk_im_context_delete_surrounding(GTK_IM_CONTEXT(input), -1, 1),
+          "Emoji deletion not accepted");
+  Require(deletion.offset == -2 && deletion.count == 2, "Emoji deletion must cover both surrogates");
   webkit_input_method_context_set_input_purpose(context, WEBKIT_INPUT_PURPOSE_PASSWORD);
   GtkInputPurpose purpose;
   g_object_get(input, "input-purpose", &purpose, nullptr);
@@ -406,6 +409,18 @@ static void TestWebKit(bool install) {
   g_signal_emit_by_name(input, "commit", "日本語");
   g_signal_emit_by_name(input, "preedit-end");
   Require(Evaluate(view, "i.value") == "日本語", "Composition commit failed to replace preedit");
+  Evaluate(view, "i.value='a😀b'; i.setSelectionRange(3,3); 'ok'");
+  Until([&] { return input->surrounding && std::string(input->surrounding) == "a😀b" &&
+      input->cursor_index == 5; });
+  Require(gtk_im_context_delete_surrounding(GTK_IM_CONTEXT(input), -1, 1),
+          "Real DOM emoji deletion rejected");
+  Require(Evaluate(view, "i.value") == "ab", "Real DOM emoji deletion split a surrogate pair");
+  Evaluate(view, "i.value='א😀ב'; i.setSelectionRange(1,1); 'ok'");
+  Until([&] { return input->surrounding && std::string(input->surrounding) == "א😀ב" &&
+      input->cursor_index == 2; });
+  Require(gtk_im_context_delete_surrounding(GTK_IM_CONTEXT(input), 0, 2),
+          "Real DOM forward deletion rejected");
+  Require(Evaluate(view, "i.value") == "א", "Real DOM forward deletion used code points as UTF-16");
   for (const char* element : {"t", "c"}) {
     const std::string focus = std::string(element) + ".focus(); 'ok'";
     Evaluate(view, focus.c_str());
