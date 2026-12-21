@@ -32,9 +32,10 @@ methods = between(
 )
 # Include production lifetime invalidation without emulating the unrelated
 # WebKit/GTK/texture teardown that follows it.
+lifetime_reset = "  lifetime_token_.reset();"
 methods += between(
-    "InAppWebView::~InAppWebView() {", "  DisconnectHostWindowDestroyHandler();"
-) + "}\n"
+    "InAppWebView::~InAppWebView() {", lifetime_reset
+) + lifetime_reset + "\n}\n"
 
 with tempfile.TemporaryDirectory(prefix="linux-posturl-test-") as directory:
     build_dir = Path(directory)

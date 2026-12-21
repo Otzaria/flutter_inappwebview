@@ -152,6 +152,12 @@ void wpe_view_backend_exportable_fdo_egl_dispatch_release_exported_image(
 
 namespace flutter_inappwebview_plugin {
 void debugLog(const char*) {}
+struct InputState { bool focused = true; bool visible = true; };
+void SetGtkInputMethodViewState(InputState* state, bool focused, bool visible) {
+  state->focused = focused;
+  state->visible = visible;
+}
+
 class InAppWebView {
  public:
   ~InAppWebView();
@@ -195,6 +201,9 @@ class InAppWebView {
   std::unique_ptr<int> custom_scheme_router_;
   // Production teardown also clears console subscriptions in combined builds.
   bool has_console_message_listener_ = false;
+  InputState input;
+  InputState* input_method_context_ = &input;
+  bool is_focused_ = true;
   bool is_visible_ = true;
   int width_ = 800;
   int height_ = 600;
@@ -646,7 +655,24 @@ void CheckActiveProducerAndConsumer(Producer producer) {
   assert(copies.load() > 0);
 }
 
+void CheckInputVisibility() {
+  Fixture fixture;
+  auto& view = *fixture.view;
+  view.is_focused_ = false;
+  view.setVisible(false);
+  assert(!view.input.visible && !view.input.focused);
+  view.setVisible(true);
+  assert(view.input.visible && !view.input.focused);
+  view.is_focused_ = true;
+  view.setVisible(false);
+  assert(!view.input.visible && view.input.focused);
+  view.setVisible(true);
+  assert(view.input.visible && view.input.focused);
+  assert(sources.empty());
+}
+
 int main() {
+  CheckInputVisibility();
 #ifdef HAVE_WPE_PLATFORM
   const std::array<Producer, 2> producers{Producer::kShm, Producer::kPixels};
   constexpr auto concurrent_producer = Producer::kShm;
