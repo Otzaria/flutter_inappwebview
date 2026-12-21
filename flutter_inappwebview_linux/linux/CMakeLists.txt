@@ -241,6 +241,7 @@ list(APPEND PLUGIN_SOURCES
   "in_app_webview/inappwebview_texture.cc"
   "in_app_webview/inappwebview_egl_texture.cc"
   "in_app_webview/in_app_webview.cc"
+  "in_app_webview/gtk_input_method_context.cc"
   "in_app_webview/in_app_webview_settings.cc"
   "in_app_webview/user_content_controller.cc"
   "in_app_webview/webview_channel_delegate.cc"

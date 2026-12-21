@@ -56,9 +56,17 @@ void wpe_view_unmap(NativeView* view) {
 bool wpe_view_get_visible(NativeView* view) { return view->visible; }
 #endif
 
+struct InputState { bool focused = true; bool visible = true; };
+void SetGtkInputMethodViewState(InputState* state, bool focused, bool visible) {
+  state->focused = focused;
+  state->visible = visible;
+}
+
 class InAppWebView {
  public:
   NativeView native;
+  InputState input;
+  InputState* input_method_context_ = &input;
 #ifdef HAVE_WPE_BACKEND_LEGACY
   NativeView* wpe_backend_ = &native;
 #else
@@ -87,6 +95,8 @@ void expectState(const InAppWebView& view, bool visible, bool focused) {
   assert(view.isVisible() == visible);
   assert(view.is_visible_ == visible);
   assert(view.is_focused_ == focused);
+  assert(view.input.focused == focused);
+  assert(view.input.visible == visible);
 #ifdef HAVE_WPE_BACKEND_LEGACY
   assert((view.getActivityState() & visibility_mask) ==
          (visible ? visibility_mask : 0));

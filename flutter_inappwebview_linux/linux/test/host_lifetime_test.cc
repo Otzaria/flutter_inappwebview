@@ -96,6 +96,8 @@ class PluginInstance {
 }
 using flutter_inappwebview_plugin::PluginInstance;
 
+struct InputHost { GtkWidget* host = nullptr; };
+void SetGtkInputMethodHost(InputHost* input, GtkWidget* host) { input->host = host; }
 struct InAppWebView;
 struct WebKitFileChooserRequest { int refs = 1; int cancels = 0; int selections = 0; };
 struct FileChooserContext {
@@ -135,6 +137,8 @@ struct InAppWebView {
   PluginInstance* plugin_ = nullptr;
   GtkWindow* gtk_window_ = nullptr;
   FlView* fl_view_ = nullptr;
+  InputHost input;
+  InputHost* input_method_context_ = &input;
   std::unique_ptr<int> option_menu_popup_, context_menu_popup_;
   gulong scale_changed_handler_ = 0;
   gulong configure_event_handler_id_ = 0;
@@ -191,6 +195,8 @@ void CheckSharedHostSignalsAndIndependentReplies() {
   auto second = std::make_unique<InAppWebView>();
   first->SetHostView(&shared_window, &shared_view);
   second->SetHostView(&shared_window, &shared_view);
+  assert(first->input.host == &shared_view);
+  assert(second->input.host == &shared_view);
   first->channel_delegate_ = std::make_unique<Delegate>();
   second->channel_delegate_ = std::make_unique<Delegate>();
   const auto peer_destroy_handler = second->host_destroy_handler_id_;
@@ -207,6 +213,8 @@ void CheckSharedHostSignalsAndIndependentReplies() {
   // Detaching one borrower must disconnect only its own host handlers. The
   // production methods below are also used by native host teardown/rehosting.
   first->SetHostView(nullptr, nullptr);
+  assert(first->input.host == nullptr);
+  assert(second->input.host == &shared_view);
   first->DisconnectHostWindowDestroyHandler();
   first->DisconnectHostViewDestroyHandler();  // Repeated detach is harmless.
   first.reset();

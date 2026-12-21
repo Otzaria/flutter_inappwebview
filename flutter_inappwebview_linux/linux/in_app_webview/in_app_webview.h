@@ -310,7 +310,7 @@ class InAppWebView : public TextureWebViewApi {
   void SetPointerButton(int kind, int button, int clickCount = 1);
   void SetScrollDelta(double dx, double dy);
   void SendKeyEvent(int type, int64_t keyCode, int scanCode, int modifiers,
-                    const std::string& characters);
+                    const std::string& characters, uint32_t timestamp = 0);
   void SendTouchEvent(int type, int id, double x, double y,
                       const std::vector<std::tuple<int, double, double, int>>& touchPoints);
 
@@ -527,6 +527,7 @@ class InAppWebView : public TextureWebViewApi {
 
   // WPE WebKit view
   WebKitWebView* webview_ = nullptr;
+  WebKitInputMethodContext* input_method_context_ = nullptr;
 
 #ifdef HAVE_WPE_PLATFORM
   // === WPEPlatform API members (modern) ===

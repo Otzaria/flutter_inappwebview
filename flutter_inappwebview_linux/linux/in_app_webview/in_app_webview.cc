@@ -8,6 +8,7 @@
 #include "in_app_webview.h"
 #include "custom_scheme_handler.h"
 #include "dma_buf_import_policy.h"
+#include "gtk_input_method_context.h"
 
 #include <dlfcn.h>
 #include <linux/limits.h>
@@ -262,6 +263,10 @@ InAppWebView::InAppWebView(FlPluginRegistrar* registrar, FlBinaryMessenger* mess
   if (!InitWpeBackend() || !InitWebView(params)) {
     return;
   }
+  input_method_context_ = CreateGtkInputMethodContext(
+      fl_view_ ? GTK_WIDGET(fl_view_) : nullptr);
+  SetGtkInputMethodViewState(input_method_context_, is_focused_, is_visible_);
+  webkit_web_view_set_input_method_context(webview_, input_method_context_);
   ConnectHostViewDestroyHandler();
   RegisterEventHandlers();
 
@@ -381,6 +386,11 @@ InAppWebView::~InAppWebView() {
   CancelHostBoundPopups();
   lifetime_token_.reset();
 
+  if (input_method_context_) {
+    SetGtkInputMethodHost(input_method_context_, nullptr);
+    webkit_web_view_set_input_method_context(webview_, nullptr);
+    g_clear_object(&input_method_context_);
+  }
   DisconnectHostWindowDestroyHandler();
   DisconnectHostViewDestroyHandler();
   CleanupMonitorChangeHandlers();
@@ -1236,6 +1246,9 @@ void InAppWebView::SetHostView(GtkWindow* window, FlView* fl_view) {
   if (fl_view != fl_view_) {
     DisconnectHostViewDestroyHandler();
     fl_view_ = fl_view;
+    if (input_method_context_) {
+      SetGtkInputMethodHost(input_method_context_, fl_view ? GTK_WIDGET(fl_view) : nullptr);
+    }
     ConnectHostViewDestroyHandler();
   }
   if (window == gtk_window_) {
@@ -3125,6 +3138,9 @@ void InAppWebView::setFocused(bool focused) {
   if (focused == is_focused_)
     return;
   is_focused_ = focused;
+  if (input_method_context_) {
+    SetGtkInputMethodViewState(input_method_context_, focused, is_visible_);
+  }
 
   // Hide all popups when WebView loses focus
   if (!focused) {
@@ -3156,6 +3172,9 @@ void InAppWebView::setVisible(bool visible) {
   if (visible == is_visible_)
     return;
   is_visible_ = visible;
+  if (input_method_context_) {
+    SetGtkInputMethodViewState(input_method_context_, is_focused_, visible);
+  }
 
   if (visible) {
     CancelHiddenPixelBufferTrim();
@@ -3507,6 +3526,7 @@ bool InAppWebView::OnDomFullscreenRequest(bool fullscreen) {
 void InAppWebView::SetTextureOffset(double x, double y) {
   texture_offset_x_ = x;
   texture_offset_y_ = y;
+  if (input_method_context_) SetGtkInputMethodOffset(input_method_context_, x, y);
 }
 
 void InAppWebView::SetCursorPos(double x, double y) {
@@ -3809,7 +3829,7 @@ void InAppWebView::SetScrollDelta(double dx, double dy) {
 }
 
 void InAppWebView::SendKeyEvent(int type, int64_t keyCode, int scanCode, int modifiers,
-                                const std::string& characters) {
+                                const std::string& characters, uint32_t timestamp) {
   // Intercept clipboard shortcuts on key down (type=0)
   // Modifiers: Control=1, Shift=2, Alt=4, Meta=8
   const bool isCtrl = (modifiers & 1) != 0;
@@ -3856,7 +3876,7 @@ void InAppWebView::SendKeyEvent(int type, int64_t keyCode, int scanCode, int mod
     return;
 
   WPEModifiers wpe_modifiers = static_cast<WPEModifiers>(current_modifiers_);
-  guint32 time = static_cast<guint32>(g_get_monotonic_time() / 1000);
+  guint32 time = timestamp;
 
   // type: 0=down, 1=up, 2=repeat
   WPEEventType event_type;
@@ -3889,7 +3909,7 @@ void InAppWebView::SendKeyEvent(int type, int64_t keyCode, int scanCode, int mod
     return;
 
   struct wpe_input_keyboard_event event = {};
-  event.time = g_get_monotonic_time() / 1000;
+  event.time = timestamp;
   event.key_code = static_cast<uint32_t>(keyCode);
   event.hardware_key_code = static_cast<uint32_t>(scanCode);
   // type: 0=down, 1=up, 2=repeat
