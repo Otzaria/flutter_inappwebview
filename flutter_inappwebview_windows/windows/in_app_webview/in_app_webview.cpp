@@ -420,6 +420,11 @@ namespace flutter_inappwebview_plugin
                 url = url.value() + urlFragment.value();
               }
               auto isForMainFrame = pageFrameId_.empty() || string_equals(pageFrameId_, frameId);
+              // The main-frame navigation this document request belongs to, so a
+              // cancel by shouldOverrideUrlLoading is not reported as a load failure.
+              auto mainFrameNavigationId = !isResponseStage && !pageFrameId_.empty() && isForMainFrame && string_equals(resourceType, "Document")
+                && url.has_value() ? mainFrameNavigations_.navigationIdForMainFrameRequest(url.value())
+                : std::optional<uint64_t>{};
 
               auto allowRequest = [this, requestId, url, isForMainFrame]()
                 {
@@ -442,17 +447,25 @@ namespace flutter_inappwebview_plugin
                   }
                 };
 
-              auto cancelRequest = [this, requestId]()
+              auto cancelRequest = [this, requestId, mainFrameNavigationId]()
                 {
-                  failedAndLog(webView->CallDevToolsProtocolMethod(L"Fetch.failRequest",
+                  const auto result = webView->CallDevToolsProtocolMethod(L"Fetch.failRequest",
                     utf8_to_wide("{\"requestId\":\"" + requestId + "\", \"errorReason\": \"Aborted\"}").c_str(),
                     Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>(
-                      [this](HRESULT errorCode, LPCWSTR returnObjectAsJson)
+                      [this, owner = aliveToken(), mainFrameNavigationId](HRESULT errorCode, LPCWSTR returnObjectAsJson)
                       {
+                        if (owner.expired()) return S_OK;
+                        if (FAILED(errorCode) && mainFrameNavigationId.has_value()) {
+                          mainFrameNavigations_.unmarkCancelledByPolicy(mainFrameNavigationId.value());
+                        }
                         failedLog(errorCode);
                         return S_OK;
                       }
-                    ).Get()));
+                    ).Get());
+                  if (FAILED(result) && mainFrameNavigationId.has_value()) {
+                    mainFrameNavigations_.unmarkCancelledByPolicy(mainFrameNavigationId.value());
+                  }
+                  failedLog(result);
                 };
 
               if (!isResponseStage && channelDelegate && settings->useShouldOverrideUrlLoading && string_equals(resourceType, "Document")) {
@@ -500,12 +513,15 @@ namespace flutter_inappwebview_plugin
 
                 auto callback = std::make_unique<WebViewChannelDelegate::ShouldOverrideUrlLoadingCallback>();
                 callback->owner = aliveToken();
-                callback->nonNullSuccess = [this, allowRequest, cancelRequest](const NavigationActionPolicy actionPolicy)
+                callback->nonNullSuccess = [this, allowRequest, cancelRequest, mainFrameNavigationId](const NavigationActionPolicy actionPolicy)
                   {
                     if (actionPolicy == NavigationActionPolicy::allow) {
                       allowRequest();
                     }
                     else {
+                      if (mainFrameNavigationId.has_value()) {
+                        mainFrameNavigations_.markCancelledByPolicy(mainFrameNavigationId.value());
+                      }
                       cancelRequest();
                     }
                     return false;
@@ -628,6 +644,8 @@ namespace flutter_inappwebview_plugin
           UINT64 navigationId;
           if (SUCCEEDED(args->get_NavigationId(&navigationId))) {
             navigationActions_.insert({ navigationId, navigationAction });
+            // Raised for the main frame only, again with the same id on redirects.
+            mainFrameNavigations_.onNavigationStarting(navigationId, url.value_or(""));
           }
 
           // if shouldOverrideUrlLoading is not used, then call onLoadStart and onProgressChanged here
@@ -642,6 +660,28 @@ namespace flutter_inappwebview_plugin
         }
       ).Get(), nullptr);
     failedLog(add_NavigationStarting_HResult);
+
+    failedLog(webView->add_FrameNavigationStarting(
+      Callback<ICoreWebView2NavigationStartingEventHandler>(
+        [this](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* args) -> HRESULT
+        {
+          UINT64 id;
+          wil::unique_cotaskmem_string uri;
+          if (SUCCEEDED(args->get_NavigationId(&id)) && SUCCEEDED(args->get_Uri(&uri))) {
+            mainFrameNavigations_.onFrameNavigationStarting(id, wide_to_utf8(uri.get()));
+          }
+          return S_OK;
+        }).Get(), nullptr));
+    failedLog(webView->add_FrameNavigationCompleted(
+      Callback<ICoreWebView2NavigationCompletedEventHandler>(
+        [this](ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs* args) -> HRESULT
+        {
+          UINT64 id;
+          if (SUCCEEDED(args->get_NavigationId(&id))) {
+            mainFrameNavigations_.onFrameNavigationCompleted(id);
+          }
+          return S_OK;
+        }).Get(), nullptr));
 
     auto add_ContentLoading_HResult = webView->add_ContentLoading(
       Callback<ICoreWebView2ContentLoadingEventHandler>(
@@ -671,12 +711,14 @@ namespace flutter_inappwebview_plugin
           evaluateJavascript(JavaScriptBridgeJS::PLATFORM_READY_JS_SOURCE(), ContentWorld::page(), nullptr);
 
           std::shared_ptr<NavigationAction> navigationAction;
+          bool cancelledByPolicy = false;
           UINT64 navigationId;
           if (SUCCEEDED(args->get_NavigationId(&navigationId))) {
             navigationAction = map_at_or_null(navigationActions_, navigationId);
             if (navigationAction) {
               navigationActions_.erase(navigationId);
             }
+            cancelledByPolicy = mainFrameNavigations_.onNavigationCompleted(navigationId);
           }
 
           COREWEBVIEW2_WEB_ERROR_STATUS webErrorType = COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN;
@@ -691,7 +733,16 @@ namespace flutter_inappwebview_plugin
 
             progress_ = 100;
             channelDelegate->onProgressChanged(progress_);
-            if (isSuccess) {
+            if (cancelledByPolicy && !isSuccess &&
+                (webErrorType == COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED ||
+                 webErrorType == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED)) {
+              // The app cancelled this navigation (204 from shouldInterceptRequest
+              // or a cancel from shouldOverrideUrlLoading). The current page stays;
+              // WebView2 still completes it with ConnectionAborted and get_Source()
+              // is the page that stayed, so reporting it would look like a failure
+              // of that page.
+            }
+            else if (isSuccess) {
               channelDelegate->onLoadStop(url);
             }
             else if (!InAppWebView::isSslError(webErrorType) && navigationAction) {
@@ -943,6 +994,28 @@ namespace flutter_inappwebview_plugin
           wil::com_ptr<ICoreWebView2WebResourceRequest> webResourceRequest;
           if (channelDelegate && succeededOrLog(args->get_Request(&webResourceRequest)) && succeededOrLog(args->GetDeferral(&deferral))) {
             auto request = std::make_shared<WebResourceRequest>(webResourceRequest);
+            // Sec-Fetch-Dest distinguishes document from iframe. For schemes
+            // without that header, use native navigation events and leave
+            // ambiguous document requests unknown.
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT resourceContext = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL;
+            std::optional<uint64_t> mainFrameNavigationId;
+            if (SUCCEEDED(args->get_ResourceContext(&resourceContext)) &&
+              resourceContext == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT && request->url.has_value()) {
+              std::string destination;
+              if (request->headers.has_value()) {
+                for (const auto& header : request->headers.value()) {
+                  if (to_lowercase_copy(header.first) == "sec-fetch-dest") {
+                    destination = to_lowercase_copy(header.second);
+                    break;
+                  }
+                }
+              }
+              mainFrameNavigationId = mainFrameNavigations_.matchDocumentRequest(
+                request->url.value(), destination, &request->isForMainFrame);
+            }
+            else {
+              request->isForMainFrame = false;
+            }
 
             // The add_WebResourceRequested event is by default raised for file, http, and https URI schemes.
             // This is also raised for registered custom URI schemes.
@@ -1000,13 +1073,24 @@ namespace flutter_inappwebview_plugin
                 {
                   failedLog(deferral->Complete());
                 };
-              callback->nonNullSuccess = [this, deferral, args](const std::shared_ptr<WebResourceResponse> response)
+              callback->nonNullSuccess = [this, deferral, args, mainFrameNavigationId](const std::shared_ptr<WebResourceResponse> response)
                 {
                   auto webViewResponse = response->toWebView2Response(webViewEnv);
                   if (webViewResponse) {
-                    failedLog(args->put_Response(webViewResponse.get()));
+                    const auto responseResult = args->put_Response(webViewResponse.get());
+                    // 204 No Content for the top-level document: Chromium cancels the
+                    // navigation and the current page stays. This is the app's cancel,
+                    // not a load failure (see NavigationCompleted).
+                    if (SUCCEEDED(responseResult) && mainFrameNavigationId.has_value() && response->statusCode.has_value() && response->statusCode.value() == 204) {
+                      mainFrameNavigations_.markCancelledByPolicy(mainFrameNavigationId.value());
+                    }
+                    failedLog(responseResult);
                   }
-                  failedLog(deferral->Complete());
+                  const auto completionResult = deferral->Complete();
+                  if (FAILED(completionResult) && mainFrameNavigationId.has_value()) {
+                    mainFrameNavigations_.unmarkCancelledByPolicy(mainFrameNavigationId.value());
+                  }
+                  failedLog(completionResult);
                   return false;
                 };
               callback->nullSuccess = [this, deferral, args, isCustomScheme, onLoadResourceWithCustomSchemeCallback]()
@@ -5034,6 +5118,7 @@ namespace flutter_inappwebview_plugin
       findInteractionController.reset();
     }
     navigationActions_.clear();
+    mainFrameNavigations_.clear();
     inAppBrowser = nullptr;
     plugin = nullptr;
   }

@@ -44,7 +44,8 @@ namespace flutter_inappwebview_plugin
       }
     }
 
-    isForMainFrame = true;
+    // Set by the caller: the request alone does not tell which frame made it.
+    isForMainFrame = false;
   }
 
   flutter::EncodableMap WebResourceRequest::toEncodableMap() const

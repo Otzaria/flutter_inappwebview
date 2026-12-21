@@ -1,0 +1,19 @@
+name: Windows main-frame navigation cancel
+on:
+  pull_request:
+    paths:
+      - 'flutter_inappwebview_windows/windows/in_app_webview/in_app_webview.cpp'
+      - 'flutter_inappwebview_windows/windows/in_app_webview/main_frame_navigation_tracker.h'
+      - 'flutter_inappwebview_windows/windows/test/main_frame_navigation_tracker_test.cpp'
+      - '.github/workflows/windows-navigation-cancel.yaml'
+  workflow_dispatch:
+jobs:
+  tracker-regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Main-frame document identification and policy-cancel matching (ASan/UBSan)
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer \
+            flutter_inappwebview_windows/windows/test/main_frame_navigation_tracker_test.cpp -o /tmp/main_frame_navigation_tracker_test
+          ASAN_OPTIONS=detect_leaks=1 /tmp/main_frame_navigation_tracker_test
