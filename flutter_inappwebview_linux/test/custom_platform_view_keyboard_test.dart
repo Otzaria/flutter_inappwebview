@@ -103,6 +103,30 @@ void main() {
     }
   }
 
+  testWidgets('native keys retain the GDK millisecond timestamp', (
+    tester,
+  ) async {
+    await mount(tester);
+    dispatch(
+      const KeyDownEvent(
+        physicalKey: PhysicalKeyboardKey.keyC,
+        logicalKey: LogicalKeyboardKey.keyC,
+        character: 'c',
+        timeStamp: Duration(milliseconds: 1234),
+      ),
+    );
+    dispatch(
+      const KeyUpEvent(
+        physicalKey: PhysicalKeyboardKey.keyC,
+        logicalKey: LogicalKeyboardKey.keyC,
+        timeStamp: Duration(milliseconds: 1235),
+      ),
+    );
+    await tester.pump();
+    expect(nativeKeys.map((key) => key['timestamp']), [1234, 1235]);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('Alt letter shortcuts and Ctrl+1 reach WebKit and the host', (
     tester,
   ) async {

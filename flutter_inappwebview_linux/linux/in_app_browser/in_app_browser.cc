@@ -998,7 +998,7 @@ gboolean InAppBrowser::OnDrawingAreaKeyPress(GtkWidget* widget, GdkEventKey* eve
 
   // type: 0=down, 1=up for WPE
   browser->webView_->SendKeyEvent(0, event->keyval, event->hardware_keycode, wpeModifiers,
-                                  characters);
+                                  characters, event->time);
   return TRUE;
 }
 
@@ -1013,7 +1013,7 @@ gboolean InAppBrowser::OnDrawingAreaKeyRelease(GtkWidget* widget, GdkEventKey* e
   int wpeModifiers = ConvertGdkModifiersToWpe(event->state);
 
   // type: 0=down, 1=up for WPE
-  browser->webView_->SendKeyEvent(1, event->keyval, event->hardware_keycode, wpeModifiers, "");
+  browser->webView_->SendKeyEvent(1, event->keyval, event->hardware_keycode, wpeModifiers, "", event->time);
   return TRUE;
 }
 

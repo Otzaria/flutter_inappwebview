@@ -383,9 +383,11 @@ void CustomPlatformView::HandleMethodCallImpl(FlMethodCall* method_call) {
       FlValue* scanCode_value = fl_value_lookup_string(args, "scanCode");
       FlValue* modifiers_value = fl_value_lookup_string(args, "modifiers");
       FlValue* characters_value = fl_value_lookup_string(args, "characters");
+      FlValue* timestamp_value = fl_value_lookup_string(args, "timestamp");
 
       int type = 0, scanCode = 0, modifiers = 0;
       int64_t keyCode = 0;
+      uint32_t timestamp = 0;
       std::string characters;
 
       if (type_value != nullptr && fl_value_get_type(type_value) == FL_VALUE_TYPE_INT) {
@@ -405,8 +407,12 @@ void CustomPlatformView::HandleMethodCallImpl(FlMethodCall* method_call) {
         characters = fl_value_get_string(characters_value);
       }
 
+      if (timestamp_value != nullptr && fl_value_get_type(timestamp_value) == FL_VALUE_TYPE_INT) {
+        timestamp = static_cast<uint32_t>(fl_value_get_int(timestamp_value));
+      }
+
       if (webview_) {
-        webview_->SendKeyEvent(type, keyCode, scanCode, modifiers, characters);
+        webview_->SendKeyEvent(type, keyCode, scanCode, modifiers, characters, timestamp);
       }
     }
     fl_method_call_respond_success(method_call, nullptr, nullptr);

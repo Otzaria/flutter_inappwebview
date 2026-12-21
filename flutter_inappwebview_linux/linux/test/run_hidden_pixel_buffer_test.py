@@ -48,9 +48,10 @@ methods += "\n#ifdef HAVE_WPE_PLATFORM\n" + between(
 
 # Run the real destructor's cancellation/lifetime prologue, without pretending
 # to emulate WebKit/GObject teardown or the texture registrar's finalization.
+lifetime_reset = "  lifetime_token_.reset();"
 methods += between(
-    source, "InAppWebView::~InAppWebView() {", "  DisconnectHostWindowDestroyHandler();"
-) + "}\n"
+    source, "InAppWebView::~InAppWebView() {", lifetime_reset
+) + lifetime_reset + "\n}\n"
 
 members = between(
     header, "static constexpr size_t kNumBuffers =", "// Flag to skip pixel readback"

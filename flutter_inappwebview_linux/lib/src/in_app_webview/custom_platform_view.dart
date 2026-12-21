@@ -411,6 +411,7 @@ class CustomPlatformViewController
     int scanCode,
     int modifiers,
     String? characters,
+    Duration timeStamp,
   ) async {
     if (_isDisposed || _disposeRequested) {
       return;
@@ -422,6 +423,7 @@ class CustomPlatformViewController
       'scanCode': scanCode,
       'modifiers': modifiers,
       'characters': characters,
+      'timestamp': timeStamp.inMilliseconds,
     });
   }
 
@@ -719,7 +721,14 @@ class _CustomPlatformViewState extends State<CustomPlatformView>
     final usbHid = event.physicalKey.usbHidUsage & 0xFFFF;
     final scanCode = usbHidToX11Keycode(usbHid);
 
-    _controller._sendKeyEvent(type, keyCode, scanCode, modifiers, characters);
+    _controller._sendKeyEvent(
+      type,
+      keyCode,
+      scanCode,
+      modifiers,
+      characters,
+      event.timeStamp,
+    );
 
     // The key already went to WebKit. For app-level chords (Ctrl/Alt/Meta +
     // a non-editing key) and function keys, also let the event continue up
