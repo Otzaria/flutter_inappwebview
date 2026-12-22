@@ -484,8 +484,11 @@ InAppWebView::~InAppWebView() {
     current_egl_image_ = nullptr;
     
     // Release pending buffer back to WPE
-    if (current_buffer_ != nullptr && wpe_view_ != nullptr) {
-      wpe_view_buffer_released(wpe_view_, current_buffer_);
+    if (current_buffer_ != nullptr) {
+      if (wpe_view_ != nullptr) {
+        wpe_view_buffer_released(wpe_view_, current_buffer_);
+      }
+      g_object_unref(current_buffer_);
     }
     current_buffer_ = nullptr;
     current_buffer_width_ = 0;
@@ -1646,7 +1649,11 @@ void InAppWebView::OnWpePlatformBufferRendered(WPEBuffer* buffer) {
     }
     
     // Store reference to current buffer - we keep it until the NEXT frame arrives
-    // This ensures the EGL image's backing DMA-BUF memory stays valid
+    // This ensures the EGL image's backing DMA-BUF memory stays valid.
+    // Hold our own reference: when the rendering surface changes, WebKit drops its
+    // buffers, and its own buffer-rendered handler may release the last reference
+    // to the previous buffer before this handler runs.
+    g_object_ref(buffer);
     current_buffer_ = buffer;
   }
   
@@ -1656,8 +1663,11 @@ void InAppWebView::OnWpePlatformBufferRendered(WPEBuffer* buffer) {
 
   // Release the PREVIOUS buffer now that we have a new one
   // WPE will dispose of the previous buffer's EGL image when appropriate.
-  if (previous_buffer != nullptr && wpe_view_ != nullptr && WPE_IS_BUFFER(previous_buffer)) {
-    wpe_view_buffer_released(wpe_view_, previous_buffer);
+  if (previous_buffer != nullptr) {
+    if (wpe_view_ != nullptr) {
+      wpe_view_buffer_released(wpe_view_, previous_buffer);
+    }
+    g_object_unref(previous_buffer);
   }
   
   if (buffer_handled && on_frame_available_) {

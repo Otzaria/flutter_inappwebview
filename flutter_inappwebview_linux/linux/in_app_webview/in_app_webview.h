@@ -536,7 +536,7 @@ class InAppWebView : public TextureWebViewApi {
   WPEToplevel* wpe_toplevel_ = nullptr;   // From wpe_view_get_toplevel, not owned
   
   // Buffer rendering for WPEPlatform
-  WPEBuffer* current_buffer_ = nullptr;   // Current frame buffer (borrowed, not owned)
+  WPEBuffer* current_buffer_ = nullptr;   // Current frame buffer (strong reference)
   void* current_egl_image_ = nullptr;     // Borrowed from current WPEBuffer; never destroy here
   uint32_t current_buffer_width_ = 0;     // Width of current buffer
   uint32_t current_buffer_height_ = 0;    // Height of current buffer

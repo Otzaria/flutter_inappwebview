@@ -90,6 +90,7 @@ struct WPEBuffer {
   Frame* frame;
   Producer kind;
   unsigned int releases = 0;
+  int refs = 1;  // The reference held by WebKit.
   std::vector<uint8_t> packed_bgra;
   GBytes bytes;
   WPEBuffer(Frame* f, Producer k) : frame(f), kind(k), bytes{f->bgra.data(), f->bgra.size()} {
@@ -102,12 +103,21 @@ struct WPEBuffer {
   }
 };
 using WPEBufferSHM = WPEBuffer;
+[[maybe_unused]] WPEBuffer* g_object_ref(WPEBuffer* b) {
+  assert(b->refs > 0);
+  ++b->refs;
+  return b;
+}
+[[maybe_unused]] void g_object_unref(WPEBuffer* b) { assert(b->refs > 0); --b->refs; }
 enum WPEPixelFormat { WPE_PIXEL_FORMAT_ARGB8888 };
 struct WPEView { bool visible = true; bool mapped = true; size_t releases = 0; };
 struct WPEToplevel { int width = 800; int height = 600; };
 bool WPE_IS_BUFFER_DMA_BUF(WPEBuffer* b) { return b->kind == Producer::kDmaBuf; }
 bool WPE_IS_BUFFER_SHM(WPEBuffer* b) { return b->kind == Producer::kShm; }
-bool WPE_IS_BUFFER(WPEBuffer* b) { return b != nullptr; }
+[[maybe_unused]] bool WPE_IS_BUFFER(WPEBuffer* b) {
+  assert(b == nullptr || b->refs > 0);  // A type check reads the instance.
+  return b != nullptr;
+}
 WPEBufferSHM* WPE_BUFFER_SHM(WPEBuffer* b) { return b; }
 uint32_t wpe_buffer_get_width(WPEBuffer* b) { return b->frame->width; }
 uint32_t wpe_buffer_get_height(WPEBuffer* b) { return b->frame->height; }
@@ -117,6 +127,7 @@ WPEPixelFormat wpe_buffer_shm_get_format(WPEBufferSHM*) { return WPE_PIXEL_FORMA
 GBytes* wpe_buffer_import_to_pixels(WPEBuffer* b, GError**) { return &b->bytes; }
 void* wpe_buffer_import_to_egl_image(WPEBuffer* b, GError**) { return b->frame; }
 void wpe_view_buffer_released(WPEView* view, WPEBuffer* buffer) {
+  assert(buffer->refs > 0);
   assert(buffer->releases == 0);
   ++buffer->releases;
   ++view->releases;
@@ -671,6 +682,20 @@ void CheckInputVisibility() {
   assert(sources.empty());
 }
 
+#ifdef HAVE_WPE_PLATFORM
+// When the rendering surface changes, WebKit forgets its buffers and drops the
+// last committed one before this view handles the next buffer-rendered signal.
+void CheckPreviousBufferOutlivesWebKitReference(Producer producer) {
+  Fixture fixture;
+  fixture.Submit(producer, 73, 37, 1);
+  WPEBuffer* previous = fixture.buffers.back().get();
+  g_object_unref(previous);
+  fixture.Submit(producer, 73, 37, 2);
+  assert(previous->releases == 1 && previous->refs == 0);
+  assert(fixture.buffers.back()->releases == 0 && fixture.buffers.back()->refs == 2);
+}
+#endif
+
 int main() {
   CheckInputVisibility();
 #ifdef HAVE_WPE_PLATFORM
@@ -689,6 +714,9 @@ int main() {
     CheckClosingPeerPreservesVisibleConsumer(producer);
     CheckPeerTimerSurvivesResumeAndClose(producer);
     CheckFreeOutsideRasterLock(producer);
+#ifdef HAVE_WPE_PLATFORM
+    CheckPreviousBufferOutlivesWebKitReference(producer);
+#endif
     assert(sources.empty());
   }
   CheckNativeImageLease(false);
