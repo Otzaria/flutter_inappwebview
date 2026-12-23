@@ -1,7 +1,8 @@
 /// Key mapping tables for WPE WebKit keyboard input
 ///
 /// WPE WebKit expects:
-/// - key_code: XKB keysym (Unicode for printable chars, 0xFF00+ for special keys)
+/// - key_code: XKB keysym (Latin-1 code point, or 0x01000000 + code point for
+///   other printable chars; 0xFF00+ for special keys)
 /// - hardware_key_code: X11 keycode (evdev scancode + 8)
 
 import 'package:flutter/services.dart';
@@ -55,18 +56,31 @@ int usbHidToX11Keycode(int usbHid) {
   return evdev + 8;
 }
 
+/// X11 keysym of a printable character (keysymdef.h, "Unicode characters"):
+/// Latin-1 (0x20..0x7e, 0xa0..0xff) is its own keysym; every other character
+/// is 0x01000000 + its code point. Passing the bare code point is wrong above
+/// Latin-1: Hebrew U+05D0..U+05EA falls into the legacy Arabic keysyms
+/// (0x05ac..0x05f2), Cyrillic and Greek into other legacy blocks.
+/// Returns null for control characters.
+int? _unicodeKeysym(String text) {
+  final codePoint = text.runes.first;
+  if ((codePoint >= 0x20 && codePoint < 0x7f) ||
+      (codePoint >= 0xa0 && codePoint <= 0xff)) {
+    return codePoint;
+  }
+  if (codePoint > 0xff) {
+    return 0x01000000 | codePoint;
+  }
+  return null;
+}
+
 /// X11 keysym values for special keys.
-/// For printable characters, the Unicode code point IS the keysym.
+/// For printable characters, see [_unicodeKeysym].
 int getX11Keysym(LogicalKeyboardKey key, String? character) {
-  // For printable characters, use Unicode code point directly
   if (character != null && character.isNotEmpty) {
-    final codeUnit = character.codeUnitAt(0);
-    if (codeUnit >= 0x20 && codeUnit < 0x7f) {
-      return codeUnit; // ASCII printable -> Unicode keysym
-    }
-    // Extended Latin and other Unicode characters (keysym = Unicode codepoint)
-    if (codeUnit >= 0x00a0 && codeUnit <= 0xffff) {
-      return codeUnit;
+    final keysym = _unicodeKeysym(character);
+    if (keysym != null) {
+      return keysym;
     }
   }
 
@@ -87,12 +101,10 @@ int getX11Keysym(LogicalKeyboardKey key, String? character) {
 
   // Try keyLabel for printable characters that weren't caught above
   final label = key.keyLabel;
-  if (label.length == 1) {
-    final codeUnit = label.codeUnitAt(0);
-    // ASCII printable or extended Latin
-    if ((codeUnit >= 0x20 && codeUnit < 0x7f) ||
-        (codeUnit >= 0x00a0 && codeUnit <= 0xffff)) {
-      return codeUnit;
+  if (label.runes.length == 1) {
+    final keysym = _unicodeKeysym(label);
+    if (keysym != null) {
+      return keysym;
     }
   }
 
