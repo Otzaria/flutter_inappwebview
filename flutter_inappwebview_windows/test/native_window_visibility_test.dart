@@ -52,6 +52,25 @@ void main() {
     );
   });
 
+  test('hiding a WebView returns the focus in composition mode too', () {
+    final source = _readNativeSource(
+      'windows/in_app_webview/in_app_webview.cpp',
+    );
+
+    // syncHostWindowVisibility returns early without a host window of its own
+    // (composition mode), so the release belongs to put_IsVisible itself.
+    final applied = source.indexOf('visibilityState_.markApplied();');
+    final failed = source.indexOf('lifecycleState_.failPending(', applied);
+    expect(applied, isNonNegative);
+    expect(
+      source.substring(applied, failed),
+      allOf(
+        contains('if (!visibilityState_.shouldBeVisible())'),
+        contains('releaseFocusFromHost(hostWindow());'),
+      ),
+    );
+  });
+
   test('top-level WM_SIZE routing covers minimize and both restore states', () {
     final pluginSource = _readNativeSource(
       'windows/flutter_inappwebview_windows_plugin.cpp',
