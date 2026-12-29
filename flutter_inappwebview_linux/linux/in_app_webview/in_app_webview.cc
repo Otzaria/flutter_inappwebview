@@ -1005,6 +1005,7 @@ void InAppWebView::RegisterEventHandlers() {
   g_signal_connect(webview_, "permission-request", G_CALLBACK(OnPermissionRequest), this);
   g_signal_connect(webview_, "authenticate", G_CALLBACK(OnAuthenticate), this);
   g_signal_connect(webview_, "context-menu", G_CALLBACK(OnContextMenu), this);
+#ifdef HAVE_WPE_PLATFORM
   {
     WebKitUserContentManager* manager = webkit_web_view_get_user_content_manager(webview_);
     webkit_user_content_manager_register_script_message_handler(manager, ContextMenuProbeJS::kHandler,
@@ -1019,6 +1020,7 @@ void InAppWebView::RegisterEventHandlers() {
                      }),
                      this);
   }
+#endif
   g_signal_connect(webview_, "context-menu-dismissed", G_CALLBACK(OnContextMenuDismissed), this);
   g_signal_connect(webview_, "enter-fullscreen", G_CALLBACK(OnEnterFullscreen), this);
   g_signal_connect(webview_, "leave-fullscreen", G_CALLBACK(OnLeaveFullscreen), this);
@@ -1088,8 +1090,10 @@ void InAppWebView::PrepareAndAddUserScripts() {
   }
 
   // The right-click menu and copy buttons do not depend on the bridge.
+#ifdef HAVE_WPE_PLATFORM  // the older backend gets WebKit's own context menu
   user_content_controller_->addPluginScript(
       ContextMenuProbeJS::CONTEXT_MENU_PROBE_JS_PLUGIN_SCRIPT(pluginScriptsOriginAllowList));
+#endif
 
   // === Add clipboard writeText for page "copy" buttons ===
   user_content_controller_->addPluginScript(ClipboardWriteJS::CLIPBOARD_WRITE_JS_PLUGIN_SCRIPT(

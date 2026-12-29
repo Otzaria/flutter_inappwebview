@@ -25,6 +25,7 @@ class ContextMenuProbeJS {
     static const char* source = R"JS(
 (function() {
   function decide(event) {
+    if (!event.isTrusted) return;
     window.removeEventListener('contextmenu', decide, false);
     if (event.defaultPrevented) return;
     // Left to itself WebKit waits for a menu of its own, which is never shown
@@ -42,7 +43,10 @@ class ContextMenuProbeJS {
   // Registered while the event is on its way down, so it runs after the page's
   // own window listeners. A page that stops propagation gets no menu from here.
   window.addEventListener('contextmenu', function(event) {
-    if (event.isTrusted) window.addEventListener('contextmenu', decide, false);
+    if (!event.isTrusted) return;
+    // One left behind by a page that stopped the last click goes first.
+    window.removeEventListener('contextmenu', decide, false);
+    window.addEventListener('contextmenu', decide, false);
   }, true);
 })();
 )JS";
