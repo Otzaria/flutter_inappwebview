@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <pango/pangocairo.h>
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -368,8 +369,24 @@ gboolean ContextMenuPopup::OnDraw(GtkWidget* widget, cairo_t* cr, gpointer user_
         cairo_set_source_rgba(cr, 0.1, 0.1, 0.1, 1.0);
       }
 
-      cairo_move_to(cr, MENU_HORIZONTAL_PADDING, current_y + MENU_ITEM_HEIGHT - 10);
-      cairo_show_text(cr, item.title.c_str());
+      // Pango, not cairo's toy text: it orders Hebrew correctly. Right-to-left
+      // titles sit at the right edge of the menu.
+      PangoLayout* layout = pango_cairo_create_layout(cr);
+      PangoFontDescription* font = pango_font_description_new();
+      pango_font_description_set_family(font, "Sans");
+      pango_font_description_set_absolute_size(font, MENU_ITEM_TEXT_SIZE * PANGO_SCALE);
+      pango_layout_set_font_description(layout, font);
+      pango_layout_set_text(layout, item.title.c_str(), -1);
+      int text_width = 0, text_height = 0;
+      pango_layout_get_pixel_size(layout, &text_width, &text_height);
+      const gunichar first = g_utf8_get_char(item.title.c_str());
+      const bool rtl = first >= 0x0590 && first <= 0x08ff;  // Hebrew, Arabic
+      cairo_move_to(cr,
+                    rtl ? self->width_ - MENU_HORIZONTAL_PADDING - text_width : MENU_HORIZONTAL_PADDING,
+                    current_y + (MENU_ITEM_HEIGHT - text_height) / 2);
+      pango_cairo_show_layout(cr, layout);
+      pango_font_description_free(font);
+      g_object_unref(layout);
 
       current_y += MENU_ITEM_HEIGHT;
       last_was_separator = false;

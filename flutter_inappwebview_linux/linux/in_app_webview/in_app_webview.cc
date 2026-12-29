@@ -3678,6 +3678,15 @@ void InAppWebView::SetPointerButton(int kind, int button, int clickCount) {
   wpe_view_event(wpe_view_, button_event);
   wpe_event_unref(button_event);
 
+  if (event_type == WPE_EVENT_POINTER_DOWN && wpe_button == 3 &&
+      !(settings_ && settings_->disableContextMenu)) {
+    if (pending_context_menu_ != nullptr) {
+      g_object_unref(pending_context_menu_);
+      pending_context_menu_ = nullptr;
+    }
+    ShowNativeContextMenu();
+  }
+
   // Clear button state AFTER sending the UP event
   if (event_type == WPE_EVENT_POINTER_UP) {
     button_state_ &= ~button_modifier_bit;
@@ -5442,6 +5451,14 @@ void InAppWebView::ShowNativeContextMenu() {
     // Set up callbacks
     context_menu_popup_->SetItemCallback(
         [this](const std::string& id, const std::string& title) {
+          if (id == "aag-select-all") {
+            if (webview_ != nullptr) {
+              webkit_web_view_execute_editing_command(webview_, "SelectAll");
+            }
+            HideContextMenu();
+            return;
+          }
+
           // Try to execute the action directly using WebKit APIs
           int action_id = 0;
           try {
@@ -5878,6 +5895,20 @@ void InAppWebView::ShowNativeContextMenu() {
         hasItems = true;
       }
     }
+  }
+
+  // WPE reports no context menu of its own here, so offer the editing items.
+  if (pending_context_menu_ == nullptr && !hideDefaultItems) {
+    const bool editable = last_hit_test_result_ != nullptr &&
+                          webkit_hit_test_result_context_is_editable(last_hit_test_result_);
+    auto add = [this](WebKitContextMenuAction action, const char* label) {
+      context_menu_popup_->AddItem(std::to_string(static_cast<int>(action)), label, true);
+    };
+    if (editable) add(WEBKIT_CONTEXT_MENU_ACTION_CUT, "גזור");
+    add(WEBKIT_CONTEXT_MENU_ACTION_COPY, "העתק");
+    if (editable) add(WEBKIT_CONTEXT_MENU_ACTION_PASTE, "הדבק");
+    context_menu_popup_->AddItem("aag-select-all", "בחר הכל", true);
+    hasItems = true;
   }
 
   if (!hasItems) {
