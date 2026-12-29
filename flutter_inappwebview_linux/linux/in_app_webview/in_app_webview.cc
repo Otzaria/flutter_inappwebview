@@ -5,6 +5,7 @@
 // - WPEPlatform (HAVE_WPE_PLATFORM): New modern API for WPE WebKit 2.40+
 // - WPEBackend-FDO (HAVE_WPE_BACKEND_LEGACY): Legacy API for older systems
 
+#include "editing_chord.h"
 #include "in_app_webview.h"
 #include "custom_scheme_handler.h"
 #include "dma_buf_import_policy.h"
@@ -3849,7 +3850,7 @@ void InAppWebView::SendKeyEvent(int type, int64_t keyCode, int scanCode, int mod
   if (isCtrl && isKeyDown && webview_ != nullptr) {
     // Check for clipboard and common editing shortcuts
     // keyCode is XKB keysym, lowercase letters are 0x61-0x7a
-    switch (keyCode) {
+    switch (EditingChordKeysym(keyCode, scanCode)) {
       case 0x63:  // 'c' - Copy
         copyToClipboard();
         return;  // Don't send the key event to WebKit
