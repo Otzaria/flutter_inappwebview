@@ -501,6 +501,17 @@ else()
   message(STATUS "flutter_inappwebview_linux: complete WPE runtime set not found; app will fall back to system WPE")
 endif()
 
+# === Clipboard backend for libwpe ===
+# With WPE Platform and no WPEBackend-fdo, WebKit's copy/cut still asks libwpe
+# for a pasteboard; libwpe then loads libWPEBackend-default.so and aborts the
+# whole process if there is none. This small library provides it through GTK.
+if(NOT HAVE_WPE_FDO)
+  add_library(wpe_clipboard_backend SHARED "wpe_clipboard/wpe_clipboard_backend.c")
+  set_target_properties(wpe_clipboard_backend PROPERTIES OUTPUT_NAME "WPEBackend-default")
+  target_link_libraries(wpe_clipboard_backend PRIVATE PkgConfig::LIBWPE PkgConfig::GTK)
+  list(APPEND WPE_BUNDLED_LIBS $<TARGET_FILE:wpe_clipboard_backend>)
+endif()
+
 set(flutter_inappwebview_linux_bundled_libraries
   ${WPE_BUNDLED_LIBS}
   PARENT_SCOPE
