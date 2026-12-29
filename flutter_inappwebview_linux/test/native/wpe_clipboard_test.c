@@ -2,6 +2,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <wpe/wpe.h>
+static int input_recent = 1;
+/* stands in for the plugin; build with -rdynamic */
+__attribute__((visibility("default"))) int aag_wpe_recent_input(void) { return input_recent; }
 int main(int argc, char** argv) {
   gtk_init(&argc, &argv);
   GtkClipboard* c = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
@@ -20,6 +23,11 @@ int main(int argc, char** argv) {
   wpe_pasteboard_get_types(p, &v);
   if (v.length != 1) return puts("FAIL types"), 1;
   wpe_pasteboard_string_vector_free(&v);
+  input_recent = 0;
+  wpe_pasteboard_string_initialize(&pair.string, "no input", 8);
+  wpe_pasteboard_write(p, &map);
+  t = gtk_clipboard_wait_for_text(c);
+  if (!t || strcmp(t, "copied \xd7\x90")) return puts("FAIL write without input"), 1;
   puts("PASS");
   return 0;
 }

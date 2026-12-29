@@ -91,6 +91,16 @@
 using json = nlohmann::json;
 
 // Forward declaration of InAppWebView for FileChooserContext
+// Time of the last real input, on any web view of the process: the pasteboard
+// write (wpe_clipboard_backend.c) does not say which view it comes from.
+static gint64 aag_last_input_us = 0;
+
+extern "C" __attribute__((visibility("default"))) int aag_wpe_recent_input() {
+  return aag_last_input_us != 0 && g_get_monotonic_time() - aag_last_input_us < G_USEC_PER_SEC;
+}
+
+static void NoteUserInput() { aag_last_input_us = g_get_monotonic_time(); }
+
 namespace flutter_inappwebview_plugin {
 class InAppWebView;
 }
@@ -3615,6 +3625,10 @@ void InAppWebView::SetCursorPos(double x, double y) {
 }
 
 void InAppWebView::SetPointerButton(int kind, int button, int clickCount) {
+  if (kind == static_cast<int>(WpePointerEventKind::Down) ||
+      kind == static_cast<int>(WpePointerEventKind::Up)) {
+    NoteUserInput();
+  }
   // Hide all popups on any button DOWN (kind=1 is Down per WpePointerEventKind enum)
   if (kind == static_cast<int>(WpePointerEventKind::Down)) {
     HideAllPopups();
@@ -3875,6 +3889,7 @@ void InAppWebView::SetScrollDelta(double dx, double dy) {
 
 void InAppWebView::SendKeyEvent(int type, int64_t keyCode, int scanCode, int modifiers,
                                 const std::string& characters, uint32_t timestamp) {
+  if (type == 0 || type == 1) NoteUserInput();  // down, up
   // Intercept clipboard shortcuts on key down (type=0)
   // Modifiers: Control=1, Shift=2, Alt=4, Meta=8
   const bool isCtrl = (modifiers & 1) != 0;
@@ -3971,6 +3986,7 @@ void InAppWebView::SendKeyEvent(int type, int64_t keyCode, int scanCode, int mod
 void InAppWebView::SendTouchEvent(
     int type, int id, double x, double y,
     const std::vector<std::tuple<int, double, double, int>>& touchPoints) {
+  if (type == 0 || type == 1) NoteUserInput();  // down, up
 #ifdef HAVE_WPE_PLATFORM
   if (wpe_view_ == nullptr)
     return;
@@ -7092,6 +7108,7 @@ void InAppWebView::saveWebArchive(const std::string& filePath, bool autoname,
 }
 
 void InAppWebView::copyToClipboard() {
+  NoteUserInput();  // the menu, a shortcut or the host application
   if (webview_ == nullptr) return;
 
   getSelectedText([this](const std::optional<std::string>& text) {
@@ -7105,6 +7122,7 @@ void InAppWebView::copyToClipboard() {
 }
 
 void InAppWebView::cutToClipboard() {
+  NoteUserInput();
   if (webview_ == nullptr) return;
 
   getSelectedText([this](const std::optional<std::string>& text) {

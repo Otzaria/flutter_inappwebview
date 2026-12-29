@@ -1,6 +1,8 @@
 /* libWPEBackend-default.so: clipboard only.
  * WPE Platform needs no WPE backend, but WebKit's pasteboard still asks libwpe
  * for one; with none on disk libwpe aborts the whole process on any copy. */
+#define _GNU_SOURCE
+#include <dlfcn.h>
 #include <gtk/gtk.h>
 #include <string.h>
 #include <wpe/wpe.h>
@@ -26,7 +28,17 @@ static void get_string(void* data, const char* type, struct wpe_pasteboard_strin
   g_free(text);
 }
 
+// WebKit counts scripts the host runs as a user action, so a page could write
+// with nobody touching it. A write passes only shortly after real input, as the
+// plugin recorded it from the native events; otherwise, or if the plugin cannot
+// be asked, it is dropped and the clipboard keeps what it had.
+static int allowed(void) {
+  int (*recent)(void) = (int (*)(void))dlsym(RTLD_DEFAULT, "aag_wpe_recent_input");
+  return recent && recent();
+}
+
 static void write_map(void* data, struct wpe_pasteboard_string_map* map) {
+  if (!allowed()) return;
   for (uint64_t i = 0; i < map->length; i++) {
     const struct wpe_pasteboard_string* t = &map->pairs[i].type;
     const struct wpe_pasteboard_string* s = &map->pairs[i].string;
