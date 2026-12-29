@@ -410,6 +410,26 @@ include(GoogleTest)
 gtest_discover_tests(${TEST_RUNNER} DISCOVERY_TIMEOUT 60
   PROPERTIES TIMEOUT 30)
 
+# Runs a real engine from the example's bundle and destroys it the way the
+# runner does on WM_DESTROY (Otzaria/otzaria#8447).
+add_executable(engine_teardown_test
+  test/engine_teardown_test.cpp
+  types/channel_delegate.cpp
+  types/current_call.cpp
+)
+apply_standard_settings(engine_teardown_test)
+target_include_directories(engine_teardown_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+# flutter_assemble writes the debug bundle there before the install step.
+target_compile_definitions(engine_teardown_test PRIVATE
+  "ENGINE_TEARDOWN_ASSETS=\"${PROJECT_BUILD_DIR}flutter_assets\""
+  "ENGINE_TEARDOWN_ICU=\"${FLUTTER_ICU_DATA_FILE}\"")
+target_link_libraries(engine_teardown_test PRIVATE flutter flutter_wrapper_plugin gtest_main)
+add_custom_command(TARGET engine_teardown_test POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    "${FLUTTER_LIBRARY}" "$<TARGET_FILE_DIR:engine_teardown_test>")
+add_test(NAME engine_teardown_test COMMAND engine_teardown_test)
+set_tests_properties(engine_teardown_test PROPERTIES TIMEOUT 60)
+
 # Exercise the shipped bytecode on software Direct3D, independently of Flutter
 # and of whether the build uses the GPU or PixelBuffer bridge.
 # MSVC repeats the target name in intermediate manifest paths. Including the
