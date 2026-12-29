@@ -14,6 +14,16 @@
 
 namespace flutter_inappwebview_plugin {
 
+static WebKitUserScript* newPluginUserScript(const PluginScript& script,
+                                             WebKitUserContentInjectedFrames frames,
+                                             WebKitUserScriptInjectionTime time) {
+  if (script.contentWorld != nullptr) {
+    return webkit_user_script_new_for_world(script.source.c_str(), frames, time,
+                                            script.contentWorld->name.c_str(), nullptr, nullptr);
+  }
+  return webkit_user_script_new(script.source.c_str(), frames, time, nullptr, nullptr);
+}
+
 using json = nlohmann::json;
 
 UserContentController::UserContentController(WebKitWebView* webview) : webview_(webview) {
@@ -121,10 +131,7 @@ void UserContentController::removeAllUserScripts() {
                                                    : WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES;
 
       WebKitUserScript* wkScript =
-          webkit_user_script_new(pluginScript->source.c_str(), frames, webkitTime,
-                                 nullptr,  // allow_list
-                                 nullptr   // block_list
-          );
+          newPluginUserScript(*pluginScript, frames, webkitTime);
       if (wkScript != nullptr) {
         webkit_user_content_manager_add_script(content_manager_, wkScript);
         webkit_user_script_unref(wkScript);
@@ -232,7 +239,15 @@ void UserContentController::addPluginScript(std::unique_ptr<PluginScript> plugin
   );
 
   // Add the script
-  WebKitUserScript* wkScript = createWebKitUserScript(userScript);
+  WebKitUserScript* wkScript =
+      pluginScript->contentWorld == nullptr
+          ? createWebKitUserScript(userScript)
+          : newPluginUserScript(*pluginScript,
+                                pluginScript->forMainFrameOnly ? WEBKIT_USER_CONTENT_INJECT_TOP_FRAME
+                                                               : WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
+                                pluginScript->injectionTime == UserScriptInjectionTime::atDocumentStart
+                                    ? WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START
+                                    : WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END);
   if (wkScript != nullptr) {
     webkit_user_content_manager_add_script(content_manager_, wkScript);
     webkit_user_script_unref(wkScript);
@@ -341,10 +356,7 @@ void UserContentController::rebuildScripts() {
                                                  : WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES;
 
     WebKitUserScript* wkScript =
-        webkit_user_script_new(pluginScript->source.c_str(), frames, webkitTime,
-                               nullptr,  // allow_list
-                               nullptr   // block_list
-        );
+        newPluginUserScript(*pluginScript, frames, webkitTime);
     if (wkScript != nullptr) {
       webkit_user_content_manager_add_script(content_manager_, wkScript);
       webkit_user_script_unref(wkScript);

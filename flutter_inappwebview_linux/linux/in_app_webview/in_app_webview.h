@@ -727,6 +727,7 @@ class InAppWebView : public TextureWebViewApi {
   WebKitHitTestResult* pending_hit_test_result_ = nullptr;
   double context_menu_x_ = 0;  // Mouse position when context menu was requested
   double context_menu_y_ = 0;
+  int context_probe_flags_ = 0;  // 1 editable, 2 has a selection
   double texture_offset_x_ = 0;  // Texture offset within the Flutter window
   double texture_offset_y_ = 0;
 

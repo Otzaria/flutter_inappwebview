@@ -51,6 +51,7 @@
 #include "../plugin_scripts_js/clipboard_write_js.h"
 #include "../plugin_scripts_js/color_input_js.h"
 #include "../plugin_scripts_js/console_log_js.h"
+#include "../plugin_scripts_js/context_menu_probe_js.h"
 #include "../plugin_scripts_js/cursor_detection_js.h"
 #include "../plugin_scripts_js/date_input_js.h"
 #include "../plugin_scripts_js/intercept_ajax_request_js.h"
@@ -998,6 +999,20 @@ void InAppWebView::RegisterEventHandlers() {
   g_signal_connect(webview_, "permission-request", G_CALLBACK(OnPermissionRequest), this);
   g_signal_connect(webview_, "authenticate", G_CALLBACK(OnAuthenticate), this);
   g_signal_connect(webview_, "context-menu", G_CALLBACK(OnContextMenu), this);
+  {
+    WebKitUserContentManager* manager = webkit_web_view_get_user_content_manager(webview_);
+    webkit_user_content_manager_register_script_message_handler(manager, ContextMenuProbeJS::kHandler,
+                                                                ContextMenuProbeJS::kWorld);
+    g_signal_connect(manager, "script-message-received::aagContextMenu",
+                     G_CALLBACK(+[](WebKitUserContentManager*, JSCValue* value, gpointer data) {
+                       auto* self = static_cast<InAppWebView*>(data);
+                       if (self->settings_ && self->settings_->disableContextMenu) return;
+                       self->context_probe_flags_ = jsc_value_to_int32(value);
+                       g_clear_object(&self->pending_context_menu_);
+                       self->ShowNativeContextMenu();
+                     }),
+                     this);
+  }
   g_signal_connect(webview_, "context-menu-dismissed", G_CALLBACK(OnContextMenuDismissed), this);
   g_signal_connect(webview_, "enter-fullscreen", G_CALLBACK(OnEnterFullscreen), this);
   g_signal_connect(webview_, "leave-fullscreen", G_CALLBACK(OnLeaveFullscreen), this);
@@ -1096,6 +1111,9 @@ void InAppWebView::PrepareAndAddUserScripts() {
   auto consoleLogScript = ConsoleLogJS::CONSOLE_LOG_JS_PLUGIN_SCRIPT(
       pluginScriptsOriginAllowList);
   user_content_controller_->addPluginScript(std::move(consoleLogScript));
+
+  user_content_controller_->addPluginScript(
+      ContextMenuProbeJS::CONTEXT_MENU_PROBE_JS_PLUGIN_SCRIPT(pluginScriptsOriginAllowList));
 
   // === Add clipboard writeText for page "copy" buttons ===
   user_content_controller_->addPluginScript(ClipboardWriteJS::CLIPBOARD_WRITE_JS_PLUGIN_SCRIPT(
@@ -3678,15 +3696,6 @@ void InAppWebView::SetPointerButton(int kind, int button, int clickCount) {
   wpe_view_event(wpe_view_, button_event);
   wpe_event_unref(button_event);
 
-  if (event_type == WPE_EVENT_POINTER_DOWN && wpe_button == 3 &&
-      !(settings_ && settings_->disableContextMenu)) {
-    if (pending_context_menu_ != nullptr) {
-      g_object_unref(pending_context_menu_);
-      pending_context_menu_ = nullptr;
-    }
-    ShowNativeContextMenu();
-  }
-
   // Clear button state AFTER sending the UP event
   if (event_type == WPE_EVENT_POINTER_UP) {
     button_state_ &= ~button_modifier_bit;
@@ -5899,14 +5908,14 @@ void InAppWebView::ShowNativeContextMenu() {
 
   // WPE reports no context menu of its own here, so offer the editing items.
   if (pending_context_menu_ == nullptr && !hideDefaultItems) {
-    const bool editable = last_hit_test_result_ != nullptr &&
-                          webkit_hit_test_result_context_is_editable(last_hit_test_result_);
-    auto add = [this](WebKitContextMenuAction action, const char* label) {
-      context_menu_popup_->AddItem(std::to_string(static_cast<int>(action)), label, true);
+    const bool editable = (context_probe_flags_ & 1) != 0;
+    const bool selected = (context_probe_flags_ & 2) != 0;
+    auto add = [this](WebKitContextMenuAction action, const char* label, bool enabled) {
+      context_menu_popup_->AddItem(std::to_string(static_cast<int>(action)), label, enabled);
     };
-    if (editable) add(WEBKIT_CONTEXT_MENU_ACTION_CUT, "גזור");
-    add(WEBKIT_CONTEXT_MENU_ACTION_COPY, "העתק");
-    if (editable) add(WEBKIT_CONTEXT_MENU_ACTION_PASTE, "הדבק");
+    if (editable) add(WEBKIT_CONTEXT_MENU_ACTION_CUT, "גזור", selected);
+    add(WEBKIT_CONTEXT_MENU_ACTION_COPY, "העתק", selected);
+    if (editable) add(WEBKIT_CONTEXT_MENU_ACTION_PASTE, "הדבק", true);
     context_menu_popup_->AddItem("aag-select-all", "בחר הכל", true);
     hasItems = true;
   }
