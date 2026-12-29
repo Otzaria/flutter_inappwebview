@@ -766,6 +766,24 @@ class _CustomPlatformViewState extends State<CustomPlatformView>
     LogicalKeyboardKey.insert,
   };
 
+  // Where a key types no ASCII (Hebrew, Cyrillic, ...), the native side picks
+  // the editing chord by the key's place: EditingChordKeysym, editing_chord.h.
+  static final Set<PhysicalKeyboardKey> _webViewEditingPlaces = {
+    PhysicalKeyboardKey.keyA,
+    PhysicalKeyboardKey.keyC,
+    PhysicalKeyboardKey.keyV,
+    PhysicalKeyboardKey.keyX,
+    PhysicalKeyboardKey.keyZ,
+    PhysicalKeyboardKey.keyY,
+  };
+
+  static bool _isEditingKey(KeyEvent event) {
+    if (_webViewEditingKeys.contains(event.logicalKey)) return true;
+    final keysym = getX11Keysym(event.logicalKey, event.character);
+    return (keysym < 0x20 || keysym > 0x7e) &&
+        _webViewEditingPlaces.contains(event.physicalKey);
+  }
+
   static final Set<LogicalKeyboardKey> _webViewNavigationKeys = {
     LogicalKeyboardKey.arrowLeft,
     LogicalKeyboardKey.arrowRight,
@@ -813,7 +831,7 @@ class _CustomPlatformViewState extends State<CustomPlatformView>
     // Alt+X is an application shortcut; Ctrl/Meta+X is text editing. The
     // native Linux clipboard path also consumes Ctrl+Alt editing chords.
     final hasControlOrMeta = (modifiers & 0x9) != 0;
-    return !hasControlOrMeta || !_webViewEditingKeys.contains(key);
+    return !hasControlOrMeta || !_isEditingKey(event);
   }
 
   Widget _buildInner() {

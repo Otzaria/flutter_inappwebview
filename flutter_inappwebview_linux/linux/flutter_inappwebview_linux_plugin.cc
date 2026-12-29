@@ -18,6 +18,7 @@
 #include "proxy_manager.h"
 #include "utils/software_rendering.h"
 #include "utils/wpe_bundle_paths.h"
+#include "wpe_clipboard/wpe_clipboard_backend.h"
 #include "web_storage_manager.h"
 #include "webview_environment.h"
 
@@ -85,6 +86,11 @@ void flutter_inappwebview_linux_plugin_register_with_registrar(FlPluginRegistrar
   // Redirect WebKit to bundled helper processes / injected bundle if present.
   // Same reasoning: must happen before any WebKitWebContext is created.
   flutter_inappwebview_plugin::ConfigureBundledWebKitPaths();
+
+#ifdef HAVE_WPE_PLATFORM
+  // WPE Platform loads no libwpe backend, but WebKit's pasteboard needs one.
+  flutter_inappwebview_plugin::InstallWpeClipboardBackend();
+#endif
 
   FlutterInappwebviewLinuxPlugin* plugin = FLUTTER_INAPPWEBVIEW_LINUX_PLUGIN(
       g_object_new(flutter_inappwebview_linux_plugin_get_type(), nullptr));

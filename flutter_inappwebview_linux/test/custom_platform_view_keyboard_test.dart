@@ -226,6 +226,65 @@ void main() {
     },
   );
 
+  testWidgets('editing chords on a Hebrew layout stay in the page', (
+    tester,
+  ) async {
+    await mount(tester);
+    void press(PhysicalKeyboardKey physical, String letter) {
+      final logical = LogicalKeyboardKey(letter.runes.first);
+      for (final event in [
+        KeyDownEvent(
+          physicalKey: physical,
+          logicalKey: logical,
+          character: letter,
+          timeStamp: Duration.zero,
+        ),
+        KeyRepeatEvent(
+          physicalKey: physical,
+          logicalKey: logical,
+          character: letter,
+          timeStamp: Duration.zero,
+        ),
+        KeyUpEvent(
+          physicalKey: physical,
+          logicalKey: logical,
+          timeStamp: Duration.zero,
+        ),
+      ]) {
+        dispatch(event);
+      }
+    }
+
+    await tester.sendKeyDownEvent(
+      LogicalKeyboardKey.controlLeft,
+      platform: 'linux',
+    );
+    nativeKeys.clear();
+    hostKeys.clear();
+    final editing = {
+      PhysicalKeyboardKey.keyA: 'ש',
+      PhysicalKeyboardKey.keyC: 'ב',
+      PhysicalKeyboardKey.keyV: 'ה',
+      PhysicalKeyboardKey.keyX: 'ס',
+      PhysicalKeyboardKey.keyY: 'ט',
+      PhysicalKeyboardKey.keyZ: 'ז',
+    };
+    editing.forEach(press);
+    expect(nativeKeys, hasLength(editing.length * 3));
+    expect(hostKeys, isEmpty);
+
+    // Any other key still reaches the application, and so does an editing
+    // place that types an ASCII character of its own (Dvorak '.' on V).
+    press(PhysicalKeyboardKey.keyF, 'כ');
+    press(PhysicalKeyboardKey.keyV, '.');
+    expect(hostKeys, hasLength(6));
+    await tester.sendKeyUpEvent(
+      LogicalKeyboardKey.controlLeft,
+      platform: 'linux',
+    );
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
     'typing, Shift typing, and modifier-only layout changes stay in the page',
     (tester) async {

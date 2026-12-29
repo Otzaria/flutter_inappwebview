@@ -14,9 +14,12 @@
 
 namespace flutter_inappwebview_plugin {
 
-static WebKitUserScript* newPluginUserScript(const PluginScript& script,
-                                             WebKitUserContentInjectedFrames frames,
-                                             WebKitUserScriptInjectionTime time) {
+static WebKitUserScript* newPluginUserScript(const PluginScript& script) {
+  const auto frames = script.forMainFrameOnly ? WEBKIT_USER_CONTENT_INJECT_TOP_FRAME
+                                              : WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES;
+  const auto time = script.injectionTime == UserScriptInjectionTime::atDocumentStart
+                        ? WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START
+                        : WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END;
   // A plugin script with no world of its own carries the "page" world.
   if (script.contentWorld != nullptr && script.contentWorld->name != "page") {
     return webkit_user_script_new_for_world(script.source.c_str(), frames, time,
@@ -122,17 +125,7 @@ void UserContentController::removeAllUserScripts() {
 
     // Re-add plugin scripts (they should persist)
     for (const auto& pluginScript : plugin_scripts_) {
-      WebKitUserScriptInjectionTime webkitTime =
-          pluginScript->injectionTime == UserScriptInjectionTime::atDocumentStart
-              ? WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START
-              : WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END;
-
-      WebKitUserContentInjectedFrames frames = pluginScript->forMainFrameOnly
-                                                   ? WEBKIT_USER_CONTENT_INJECT_TOP_FRAME
-                                                   : WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES;
-
-      WebKitUserScript* wkScript =
-          newPluginUserScript(*pluginScript, frames, webkitTime);
+      WebKitUserScript* wkScript = newPluginUserScript(*pluginScript);
       if (wkScript != nullptr) {
         webkit_user_content_manager_add_script(content_manager_, wkScript);
         webkit_user_script_unref(wkScript);
@@ -230,25 +223,7 @@ void UserContentController::addPluginScript(std::unique_ptr<PluginScript> plugin
     registerScriptMessageHandlerWithReply(handlerName);
   }
 
-  // Create a UserScript from the PluginScript
-  // Constructor: groupName, source, injectionTime, forMainFrameOnly, allowedOriginRules,
-  // contentWorld
-  auto userScript = std::make_shared<UserScript>(
-      pluginScript->groupName, pluginScript->source, pluginScript->injectionTime,
-      pluginScript->forMainFrameOnly, pluginScript->allowedOriginRules,
-      nullptr  // contentWorld
-  );
-
-  // Add the script
-  WebKitUserScript* wkScript =
-      pluginScript->contentWorld == nullptr || pluginScript->contentWorld->name == "page"
-          ? createWebKitUserScript(userScript)
-          : newPluginUserScript(*pluginScript,
-                                pluginScript->forMainFrameOnly ? WEBKIT_USER_CONTENT_INJECT_TOP_FRAME
-                                                               : WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
-                                pluginScript->injectionTime == UserScriptInjectionTime::atDocumentStart
-                                    ? WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START
-                                    : WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END);
+  WebKitUserScript* wkScript = newPluginUserScript(*pluginScript);
   if (wkScript != nullptr) {
     webkit_user_content_manager_add_script(content_manager_, wkScript);
     webkit_user_script_unref(wkScript);
@@ -347,17 +322,7 @@ void UserContentController::rebuildScripts() {
 
   // Re-add plugin scripts first (they take priority)
   for (const auto& pluginScript : plugin_scripts_) {
-    WebKitUserScriptInjectionTime webkitTime =
-        pluginScript->injectionTime == UserScriptInjectionTime::atDocumentStart
-            ? WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START
-            : WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END;
-
-    WebKitUserContentInjectedFrames frames = pluginScript->forMainFrameOnly
-                                                 ? WEBKIT_USER_CONTENT_INJECT_TOP_FRAME
-                                                 : WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES;
-
-    WebKitUserScript* wkScript =
-        newPluginUserScript(*pluginScript, frames, webkitTime);
+    WebKitUserScript* wkScript = newPluginUserScript(*pluginScript);
     if (wkScript != nullptr) {
       webkit_user_content_manager_add_script(content_manager_, wkScript);
       webkit_user_script_unref(wkScript);

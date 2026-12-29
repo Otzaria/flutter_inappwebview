@@ -5,7 +5,6 @@
 // - WPEPlatform (HAVE_WPE_PLATFORM): New modern API for WPE WebKit 2.40+
 // - WPEBackend-FDO (HAVE_WPE_BACKEND_LEGACY): Legacy API for older systems
 
-#include "editing_chord.h"
 #include "in_app_webview.h"
 #include "custom_scheme_handler.h"
 #include "dma_buf_import_policy.h"
@@ -80,7 +79,10 @@
 #include "../utils/gl_context.h"
 #include "../utils/log.h"
 #include "../utils/uri.h"
+#include "../wpe_clipboard/wpe_clipboard_backend.h"
+#include "editing_chord.h"
 #include "in_app_webview_manager.h"
+#include "paste_text.h"
 #include "simd_convert.h"
 #include "user_content_controller.h"
 #include "webview_channel_delegate.h"
@@ -91,16 +93,6 @@
 using json = nlohmann::json;
 
 // Forward declaration of InAppWebView for FileChooserContext
-// Time of the last real input, on any web view of the process: the pasteboard
-// write (wpe_clipboard_backend.c) does not say which view it comes from.
-static gint64 aag_last_input_us = 0;
-
-extern "C" __attribute__((visibility("default"))) int aag_wpe_recent_input() {
-  return aag_last_input_us != 0 && g_get_monotonic_time() - aag_last_input_us < G_USEC_PER_SEC;
-}
-
-static void NoteUserInput() { aag_last_input_us = g_get_monotonic_time(); }
-
 namespace flutter_inappwebview_plugin {
 class InAppWebView;
 }
@@ -389,6 +381,13 @@ void InAppWebView::AttachChannel(FlBinaryMessenger* messenger, const std::string
   }
 }
 
+const InAppWebView* InAppWebView::last_input_view_ = nullptr;
+
+void InAppWebView::NoteUserInput() {
+  last_input_view_ = this;
+  NoteWpeClipboardUserInput();
+}
+
 InAppWebView::~InAppWebView() {
   has_console_message_listener_ = false;
   debugLog("dealloc InAppWebView");
@@ -473,8 +472,7 @@ InAppWebView::~InAppWebView() {
   if (webview_ != nullptr) {
     WebKitUserContentManager* manager = webkit_web_view_get_user_content_manager(webview_);
     g_signal_handlers_disconnect_matched(manager, G_SIGNAL_MATCH_DATA, 0, 0, nullptr, nullptr, this);
-    webkit_user_content_manager_unregister_script_message_handler(manager, ContextMenuProbeJS::kHandler,
-                                                                  ContextMenuProbeJS::kWorld);
+    // The message handler stays registered: a related view shares the manager.
   }
   if (wpe_view_ != nullptr && buffer_rendered_handler_ != 0) {
     g_signal_handler_disconnect(wpe_view_, buffer_rendered_handler_);
@@ -1023,10 +1021,10 @@ void InAppWebView::RegisterEventHandlers() {
     g_signal_connect(manager, "script-message-received::aagContextMenu",
                      G_CALLBACK(+[](WebKitUserContentManager*, JSCValue* value, gpointer data) {
                        auto* self = static_cast<InAppWebView*>(data);
-                       if (self->settings_ && self->settings_->disableContextMenu) return;
+                       // Related views share the manager and all get the message.
+                       if (last_input_view_ != self) return;
                        self->context_probe_flags_ = jsc_value_to_int32(value);
-                       g_clear_object(&self->pending_context_menu_);
-                       self->ShowNativeContextMenu();
+                       self->OpenContextMenu(nullptr, self->last_hit_test_result_);
                      }),
                      this);
   }
@@ -5426,44 +5424,32 @@ gboolean InAppWebView::OnAuthenticate(WebKitWebView* web_view, WebKitAuthenticat
 
 gboolean InAppWebView::OnContextMenu(WebKitWebView* web_view, WebKitContextMenu* context_menu,
                                      WebKitHitTestResult* hit_test_result, gpointer user_data) {
-  auto* self = static_cast<InAppWebView*>(user_data);
-
-  // Disable context menu if setting is enabled
-  if (self->settings_ && self->settings_->disableContextMenu) {
-    return TRUE;  // Suppress context menu
-  }
-
-  // Store the context menu and hit test result for native menu display
-  // We need to ref these because WebKit may release them after this callback returns
-  if (self->pending_context_menu_ != nullptr) {
-    g_object_unref(self->pending_context_menu_);
-  }
-  self->pending_context_menu_ = context_menu;
-  g_object_ref(context_menu);
-
-  if (self->pending_hit_test_result_ != nullptr) {
-    g_object_unref(self->pending_hit_test_result_);
-  }
-  self->pending_hit_test_result_ = hit_test_result;
-  if (hit_test_result != nullptr) {
-    g_object_ref(hit_test_result);
-  }
-
-  // Notify Dart side that context menu is being created
-  if (self->channel_delegate_) {
-    HitTestResult hitTestResult = HitTestResult::fromWebKitHitTestResult(self->pending_hit_test_result_);
-    self->channel_delegate_->onCreateContextMenu(hitTestResult);
-  }
-
-  // Store the current cursor position for the context menu
-  self->context_menu_x_ = self->cursor_x_;
-  self->context_menu_y_ = self->cursor_y_;
-
-  // Show the context menu
-  self->ShowNativeContextMenu();
+  static_cast<InAppWebView*>(user_data)->OpenContextMenu(context_menu, hit_test_result);
 
   // Return TRUE to suppress WebKit's default context menu handling
   return TRUE;
+}
+
+void InAppWebView::OpenContextMenu(WebKitContextMenu* context_menu,
+                                   WebKitHitTestResult* hit_test_result) {
+  if (settings_ && settings_->disableContextMenu) return;
+
+  // Store the context menu and hit test result for native menu display
+  // We need to ref these because WebKit may release them after this callback returns
+  g_set_object(&pending_context_menu_, context_menu);
+  g_set_object(&pending_hit_test_result_, hit_test_result);
+
+  // Notify Dart side that context menu is being created
+  if (channel_delegate_) {
+    channel_delegate_->onCreateContextMenu(
+        HitTestResult::fromWebKitHitTestResult(pending_hit_test_result_));
+  }
+
+  // Store the current cursor position for the context menu
+  context_menu_x_ = cursor_x_;
+  context_menu_y_ = cursor_y_;
+
+  ShowNativeContextMenu();
 }
 
 void InAppWebView::OnContextMenuDismissed(WebKitWebView* web_view, gpointer user_data) {
@@ -5489,7 +5475,7 @@ void InAppWebView::ShowNativeContextMenu() {
         [this](const std::string& id, const std::string& title) {
           if (id == "aag-select-all") {
             if (webview_ != nullptr) {
-              webkit_web_view_execute_editing_command(webview_, "SelectAll");
+              selectAll();
             }
             HideContextMenu();
             return;
@@ -7135,71 +7121,6 @@ void InAppWebView::cutToClipboard() {
   webkit_web_view_execute_editing_command(webview_, WEBKIT_EDITING_COMMAND_CUT);
 }
 
-namespace {
-
-// WebKit's InsertText takes time that grows with the square of the number of
-// lines. A text field is therefore set directly, from an isolated world, so the
-// page's scripts get no paste event, only the usual input events. Anything else
-// (contenteditable, a frame of another origin) keeps InsertText.
-constexpr char kInsertIntoFieldJs[] = R"JS(
-let el = document.activeElement;
-while (el) {
-  if (el.tagName === 'IFRAME' && el.contentDocument) el = el.contentDocument.activeElement;
-  else if (el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
-  else break;
-}
-// A long multi-line paste into a rich editor goes in as one paragraph per line.
-// Short or single-line text, and plain-text-only editors, keep InsertText.
-if (el && el.isContentEditable && el.contentEditable !== 'plaintext-only' &&
-    text.length >= 8192 && text.includes('\n')) {
-  const line = l => '<div>' + (l.replace(/&/g, '&amp;').replace(/</g, '&lt;')
-      .replace(/\t/g, '    ').replace(/ (?= )|^ | $/g, '&nbsp;') || '<br>') + '</div>';
-  return el.ownerDocument.execCommand(
-      'insertHTML', false, text.replace(/\r\n?/g, '\n').split('\n').map(line).join(''));
-}
-if (!el || (el.tagName !== 'TEXTAREA' && el.tagName !== 'INPUT') || el.selectionStart === null) return false;
-if (el.readOnly || el.disabled) return true;
-let t = text.replace(/\r\n?/g, '\n');
-if (el.tagName === 'INPUT') t = t.replace(/\n/g, ' ');
-const start = el.selectionStart, end = el.selectionEnd;
-if (el.maxLength >= 0) {
-  const room = Math.max(0, el.maxLength - (el.value.length - (end - start)));
-  if (t.length > room) t = t.slice(0, room).replace(/[\uD800-\uDBFF]$/, '');
-}
-if (!t) return true;
-const Input = el.ownerDocument.defaultView.InputEvent;
-const init = {bubbles: true, composed: true, inputType: 'insertFromPaste'};
-if (!el.dispatchEvent(new Input('beforeinput', Object.assign({cancelable: true}, init)))) return true;
-el.setRangeText(t, start, end, 'end');
-if (el.selectionEnd === el.value.length) el.scrollTop = el.scrollHeight;
-el.addEventListener('blur', () => el.dispatchEvent(new Event('change', {bubbles: true})), {once: true});
-el.dispatchEvent(new Input('input', init));
-return true;
-)JS";
-
-void InsertPastedText(WebKitWebView* view, const gchar* text) {
-  GVariantDict dict;
-  g_variant_dict_init(&dict, nullptr);
-  g_variant_dict_insert(&dict, "text", "s", text);
-  GVariant* args = g_variant_ref_sink(g_variant_dict_end(&dict));
-  webkit_web_view_call_async_javascript_function(
-      view, kInsertIntoFieldJs, -1, args, "aag-paste", nullptr, nullptr,
-      +[](GObject* source, GAsyncResult* result, gpointer data) {
-        JSCValue* value = webkit_web_view_call_async_javascript_function_finish(
-            WEBKIT_WEB_VIEW(source), result, nullptr);
-        if (value == nullptr || !jsc_value_to_boolean(value)) {
-          webkit_web_view_execute_editing_command_with_argument(
-              WEBKIT_WEB_VIEW(source), "InsertText", static_cast<const gchar*>(data));
-        }
-        if (value != nullptr) g_object_unref(value);
-        g_free(data);
-      },
-      g_strdup(text));
-  g_variant_unref(args);
-}
-
-}  // namespace
-
 void InAppWebView::pasteFromClipboard() {
   if (webview_ == nullptr) return;
 
@@ -7207,6 +7128,9 @@ void InAppWebView::pasteFromClipboard() {
   gchar* text = gtk_clipboard_wait_for_text(clipboard);
   if (text != nullptr && *text != '\0') {
     InsertPastedText(webview_, text);
+  } else {
+    // No text on the system clipboard: leave the paste to WebKit and the page.
+    webkit_web_view_execute_editing_command(webview_, WEBKIT_EDITING_COMMAND_PASTE);
   }
   g_free(text);
 }
@@ -7219,6 +7143,7 @@ void InAppWebView::copyTextToClipboard(const std::string& text) {
   gtk_clipboard_set_text(clipboard, text.c_str(), -1);
   gtk_clipboard_store(clipboard);
 
+#ifndef HAVE_WPE_PLATFORM  // there WebKit's pasteboard is the GTK clipboard itself
   // 2. Copy to WebView's internal clipboard using the Clipboard API
   // This ensures the text is available for paste within the webview
   if (webview_ != nullptr) {
@@ -7261,6 +7186,7 @@ void InAppWebView::copyTextToClipboard(const std::string& text) {
     )";
     evaluateJavascript(js, std::nullopt, nullptr);
   }
+#endif
 }
 
 void InAppWebView::pasteAsPlainText() {
@@ -7270,6 +7196,9 @@ void InAppWebView::pasteAsPlainText() {
   gchar* text = gtk_clipboard_wait_for_text(clipboard);
   if (text != nullptr && *text != '\0') {
     InsertPastedText(webview_, text);
+  } else {
+    // No text on the system clipboard: leave the paste to WebKit and the page.
+    webkit_web_view_execute_editing_command(webview_, WEBKIT_EDITING_COMMAND_PASTE_AS_PLAIN_TEXT);
   }
   g_free(text);
 }

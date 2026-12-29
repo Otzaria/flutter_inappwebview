@@ -286,6 +286,7 @@ list(APPEND PLUGIN_SOURCES
   "web_message/web_message_channel.cc"
   "web_message/web_message_listener.cc"
   "web_message/web_message_listener_channel_delegate.cc"
+  "wpe_clipboard/wpe_clipboard_backend.cc"
 )
 
 # Define the plugin library target. Its name must not be changed (see comment
@@ -499,17 +500,6 @@ else()
   # Partial sets are discarded: wpe_bundle_paths.cc activates the bundled path
   # only when the full set is present, so shipping a partial one is dead weight.
   message(STATUS "flutter_inappwebview_linux: complete WPE runtime set not found; app will fall back to system WPE")
-endif()
-
-# === Clipboard backend for libwpe ===
-# With WPE Platform and no WPEBackend-fdo, WebKit's copy/cut still asks libwpe
-# for a pasteboard; libwpe then loads libWPEBackend-default.so and aborts the
-# whole process if there is none. This small library provides it through GTK.
-if(NOT HAVE_WPE_FDO)
-  add_library(wpe_clipboard_backend SHARED "wpe_clipboard/wpe_clipboard_backend.c")
-  set_target_properties(wpe_clipboard_backend PROPERTIES OUTPUT_NAME "WPEBackend-default")
-  target_link_libraries(wpe_clipboard_backend PRIVATE PkgConfig::LIBWPE PkgConfig::GTK ${CMAKE_DL_LIBS})
-  list(APPEND WPE_BUNDLED_LIBS $<TARGET_FILE:wpe_clipboard_backend>)
 endif()
 
 set(flutter_inappwebview_linux_bundled_libraries

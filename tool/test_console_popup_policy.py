@@ -62,6 +62,7 @@ void require(bool condition, const char* reason) {
   if (!condition) { std::cerr << reason << "\n"; std::exit(1); }
 }
 struct ContentWorld {
+  std::string name;
   static std::shared_ptr<ContentWorld> page() { return nullptr; }
 };
 enum class UserScriptInjectionTime { atDocumentStart, atDocumentEnd };
@@ -102,6 +103,10 @@ struct WebKitUserContentManager {
 };
 WebKitUserScript* webkit_user_script_new(const char* text, int, int, void*, void*) {
   return new WebKitUserScript{text};
+}
+[[maybe_unused]] WebKitUserScript* webkit_user_script_new_for_world(
+    const char* text, int, int, const char* world, void*, void*) {
+  return new WebKitUserScript{"/* world " + std::string(world) + " */ " + text};
 }
 void webkit_user_content_manager_add_script(WebKitUserContentManager* manager,
                                            WebKitUserScript* script) {
@@ -204,6 +209,9 @@ code = code.replace('struct InAppWebView {', media_code + 'struct InAppWebView {
 console = source('flutter_inappwebview_linux/linux/plugin_scripts_js/console_log_js.h')
 code += console[console.index('class ConsoleLogJS'):
                 console.index('}  // namespace flutter_inappwebview_plugin')]
+isolated_worlds = 'static WebKitUserScript* newPluginUserScript(' in source(UCC)
+if isolated_worlds:
+    code += method(UCC, 'static WebKitUserScript* newPluginUserScript(')
 for signature in ['WebKitUserScript* UserContentController::createWebKitUserScript(',
                   'void UserContentController::rebuildScripts()',
                   'void UserContentController::addPluginScript(']:
