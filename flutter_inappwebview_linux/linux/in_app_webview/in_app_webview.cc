@@ -48,6 +48,7 @@
 // Cairo for PNG encoding (used by takeScreenshot)
 #include <cairo.h>
 
+#include "../plugin_scripts_js/clipboard_write_js.h"
 #include "../plugin_scripts_js/color_input_js.h"
 #include "../plugin_scripts_js/console_log_js.h"
 #include "../plugin_scripts_js/cursor_detection_js.h"
@@ -1095,6 +1096,10 @@ void InAppWebView::PrepareAndAddUserScripts() {
   auto consoleLogScript = ConsoleLogJS::CONSOLE_LOG_JS_PLUGIN_SCRIPT(
       pluginScriptsOriginAllowList);
   user_content_controller_->addPluginScript(std::move(consoleLogScript));
+
+  // === Add clipboard writeText for page "copy" buttons ===
+  user_content_controller_->addPluginScript(ClipboardWriteJS::CLIPBOARD_WRITE_JS_PLUGIN_SCRIPT(
+      pluginScriptsOriginAllowList, pluginScriptsForMainFrameOnly));
 
   // === Add Color Input Interception Script ===
   // WPE WebKit doesn't have the run-color-chooser signal, so we handle <input type="color">
