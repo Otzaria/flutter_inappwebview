@@ -33,11 +33,11 @@ with tempfile.TemporaryDirectory(prefix='clipboard-webkit-test-') as directory:
     flags = shlex.split(subprocess.check_output(
         ['pkg-config', '--cflags', '--libs', 'wpe-webkit-2.0', 'wpe-platform-2.0',
          'wpe-platform-headless-2.0', 'wpe-1.0', 'gtk+-3.0'], text=True))
-    # The plugin may be built with either compiler; their warnings differ.
-    for name in ('g++', 'clang++'):
-        subprocess.run([name, '-std=c++17', '-Wall', '-Werror', '-Wno-deprecated-declarations',
-                        '-fsyntax-only', str(linux / 'wpe_clipboard/wpe_clipboard_backend.cc'),
-                        *flags], check=True)
+    # GCC warns where Clang, the compiler below in CI, does not.
+    subprocess.run(['g++', '-std=c++17', '-Wall', '-Werror', '-Wno-deprecated-declarations',
+                    '-fsyntax-only', str(linux / 'wpe_clipboard/wpe_clipboard_backend.cc'),
+                    *(flag for flag in flags if not flag.startswith(('-l', '-L', '-Wl')))],
+                   check=True)
     compiler = [os.environ.get('CXX', 'c++'), '-std=c++17', '-Wall', '-Werror',
                 '-Wno-deprecated-declarations', '-I', str(build)]
     subprocess.run([*compiler, '-shared', '-fPIC',
