@@ -3748,6 +3748,10 @@ namespace flutter_inappwebview_plugin
           visibilityState_.shouldBeVisible() ? TRUE : FALSE);
         if (succeededOrLog(visibilityResult)) {
           visibilityState_.markApplied();
+          if (!visibilityState_.shouldBeVisible()) {
+            // Hiding leaves the focus on the host, in composition mode too.
+            releaseFocusFromHost(hostWindow());
+          }
         }
         else {
           lifecycleState_.failPending({ WebViewLifecycleStatus::nativeError,
