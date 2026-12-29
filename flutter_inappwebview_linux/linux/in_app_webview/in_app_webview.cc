@@ -460,6 +460,12 @@ InAppWebView::~InAppWebView() {
 #ifdef HAVE_WPE_PLATFORM
   // === WPEPlatform proper shutdown sequence ===
   // 1. First disconnect signals to stop receiving callbacks
+  if (webview_ != nullptr) {
+    WebKitUserContentManager* manager = webkit_web_view_get_user_content_manager(webview_);
+    g_signal_handlers_disconnect_matched(manager, G_SIGNAL_MATCH_DATA, 0, 0, nullptr, nullptr, this);
+    webkit_user_content_manager_unregister_script_message_handler(manager, ContextMenuProbeJS::kHandler,
+                                                                  ContextMenuProbeJS::kWorld);
+  }
   if (wpe_view_ != nullptr && buffer_rendered_handler_ != 0) {
     g_signal_handler_disconnect(wpe_view_, buffer_rendered_handler_);
     buffer_rendered_handler_ = 0;
@@ -1072,10 +1078,6 @@ void InAppWebView::PrepareAndAddUserScripts() {
       MediaPlaybackSuspensionJS::MEDIA_PLAYBACK_SUSPENSION_JS_PLUGIN_SCRIPT(
           media_suspension_controller_name_, false));
 
-  if (!javaScriptBridgeEnabled) {
-    return;
-  }
-
   // Get plugin scripts settings
   std::optional<std::vector<std::string>> pluginScriptsOriginAllowList = std::nullopt;
   bool pluginScriptsForMainFrameOnly = false;
@@ -1083,6 +1085,18 @@ void InAppWebView::PrepareAndAddUserScripts() {
   if (settings_) {
     pluginScriptsOriginAllowList = settings_->pluginScriptsOriginAllowList;
     pluginScriptsForMainFrameOnly = settings_->pluginScriptsForMainFrameOnly;
+  }
+
+  // The right-click menu and copy buttons do not depend on the bridge.
+  user_content_controller_->addPluginScript(
+      ContextMenuProbeJS::CONTEXT_MENU_PROBE_JS_PLUGIN_SCRIPT(pluginScriptsOriginAllowList));
+
+  // === Add clipboard writeText for page "copy" buttons ===
+  user_content_controller_->addPluginScript(ClipboardWriteJS::CLIPBOARD_WRITE_JS_PLUGIN_SCRIPT(
+      pluginScriptsOriginAllowList, pluginScriptsForMainFrameOnly));
+
+  if (!javaScriptBridgeEnabled) {
+    return;
   }
 
   // Get JavaScript bridge-specific settings
@@ -1111,13 +1125,6 @@ void InAppWebView::PrepareAndAddUserScripts() {
   auto consoleLogScript = ConsoleLogJS::CONSOLE_LOG_JS_PLUGIN_SCRIPT(
       pluginScriptsOriginAllowList);
   user_content_controller_->addPluginScript(std::move(consoleLogScript));
-
-  user_content_controller_->addPluginScript(
-      ContextMenuProbeJS::CONTEXT_MENU_PROBE_JS_PLUGIN_SCRIPT(pluginScriptsOriginAllowList));
-
-  // === Add clipboard writeText for page "copy" buttons ===
-  user_content_controller_->addPluginScript(ClipboardWriteJS::CLIPBOARD_WRITE_JS_PLUGIN_SCRIPT(
-      pluginScriptsOriginAllowList, pluginScriptsForMainFrameOnly));
 
   // === Add Color Input Interception Script ===
   // WPE WebKit doesn't have the run-color-chooser signal, so we handle <input type="color">
@@ -7149,11 +7156,12 @@ return true;
 )JS";
 
 void InsertPastedText(WebKitWebView* view, const gchar* text) {
-  GVariantDict args;
-  g_variant_dict_init(&args, nullptr);
-  g_variant_dict_insert(&args, "text", "s", text);
+  GVariantDict dict;
+  g_variant_dict_init(&dict, nullptr);
+  g_variant_dict_insert(&dict, "text", "s", text);
+  GVariant* args = g_variant_ref_sink(g_variant_dict_end(&dict));
   webkit_web_view_call_async_javascript_function(
-      view, kInsertIntoFieldJs, -1, g_variant_dict_end(&args), "aag-paste", nullptr, nullptr,
+      view, kInsertIntoFieldJs, -1, args, "aag-paste", nullptr, nullptr,
       +[](GObject* source, GAsyncResult* result, gpointer data) {
         JSCValue* value = webkit_web_view_call_async_javascript_function_finish(
             WEBKIT_WEB_VIEW(source), result, nullptr);
@@ -7165,6 +7173,7 @@ void InsertPastedText(WebKitWebView* view, const gchar* text) {
         g_free(data);
       },
       g_strdup(text));
+  g_variant_unref(args);
 }
 
 }  // namespace

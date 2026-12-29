@@ -14,6 +14,9 @@ namespace flutter_inappwebview_plugin {
 // missing and "copy" buttons do nothing. This adds writeText only, through
 // execCommand('copy'), which WebKit allows only during a user's click or key.
 // Reading is deliberately not offered.
+// Note: WebKit also treats a script the host runs (evaluateJavascript) as a user
+// action, so a page can write (never read) from a listener such a script calls.
+// execCommand('copy') alone allows the same.
 class ClipboardWriteJS {
  public:
   static std::unique_ptr<PluginScript> CLIPBOARD_WRITE_JS_PLUGIN_SCRIPT(

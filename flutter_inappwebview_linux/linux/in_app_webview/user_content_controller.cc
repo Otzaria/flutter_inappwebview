@@ -17,7 +17,8 @@ namespace flutter_inappwebview_plugin {
 static WebKitUserScript* newPluginUserScript(const PluginScript& script,
                                              WebKitUserContentInjectedFrames frames,
                                              WebKitUserScriptInjectionTime time) {
-  if (script.contentWorld != nullptr) {
+  // A plugin script with no world of its own carries the "page" world.
+  if (script.contentWorld != nullptr && script.contentWorld->name != "page") {
     return webkit_user_script_new_for_world(script.source.c_str(), frames, time,
                                             script.contentWorld->name.c_str(), nullptr, nullptr);
   }
@@ -240,7 +241,7 @@ void UserContentController::addPluginScript(std::unique_ptr<PluginScript> plugin
 
   // Add the script
   WebKitUserScript* wkScript =
-      pluginScript->contentWorld == nullptr
+      pluginScript->contentWorld == nullptr || pluginScript->contentWorld->name == "page"
           ? createWebKitUserScript(userScript)
           : newPluginUserScript(*pluginScript,
                                 pluginScript->forMainFrameOnly ? WEBKIT_USER_CONTENT_INJECT_TOP_FRAME
