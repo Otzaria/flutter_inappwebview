@@ -1,6 +1,7 @@
 ## Unreleased
 
 - Return the keyboard focus to the Flutter view when a composition-mode WebView is hidden or paused; it stayed on the hidden host window and the app received no keys until a click.
+- Do not touch the Flutter messenger after the engine detached it: destroying the view controller with a live WebView (WM_DESTROY) no longer crashes in FlutterDesktopMessengerSetCallback while the WebView unregisters its channels.
 - Keep native bounds, HTML and popup rasterization, and local pointer coordinates aligned under uniform Flutter UI scaling. Follow paint-only scale changes in composition and HWND modes without recreating the WebView; native window positions and overlay cuts continue to use window DPI.
 
 - Match HWND overlay cuts to the hit-tested Flutter subtree, refresh page previews when a persistent partial cover expands to a dialog, and release decoded previews without retaining them in the shared image cache.

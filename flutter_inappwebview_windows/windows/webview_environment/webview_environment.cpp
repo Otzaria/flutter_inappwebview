@@ -13,7 +13,7 @@ namespace flutter_inappwebview_plugin
 
   WebViewEnvironment::WebViewEnvironment(const FlutterInappwebviewWindowsPlugin* plugin, const std::string& id)
     : plugin(plugin), id(id),
-    channelDelegate(std::make_unique<WebViewEnvironmentChannelDelegate>(this, plugin->registrar->messenger()))
+    channelDelegate(std::make_unique<WebViewEnvironmentChannelDelegate>(this, plugin->messenger.get()))
   {}
 
   wil::com_ptr<ICoreWebView2EnvironmentOptions> WebViewEnvironment::createOptions(const WebViewEnvironmentSettings* settings)

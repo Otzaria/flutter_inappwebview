@@ -56,6 +56,8 @@ list(APPEND PLUGIN_SOURCES
   "utils/uuid.h"
   "types/channel_delegate.cpp"
   "types/channel_delegate.h"
+  "types/engine_bound_messenger.cpp"
+  "types/engine_bound_messenger.h"
   "types/current_call.cpp"
   "types/current_call.h"
   "types/base_callback_result.h"
@@ -415,6 +417,7 @@ gtest_discover_tests(${TEST_RUNNER} DISCOVERY_TIMEOUT 60
 add_executable(engine_teardown_test
   test/engine_teardown_test.cpp
   types/channel_delegate.cpp
+  types/engine_bound_messenger.cpp
   types/current_call.cpp
 )
 apply_standard_settings(engine_teardown_test)

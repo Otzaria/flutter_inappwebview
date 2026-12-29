@@ -21,14 +21,17 @@ namespace flutter_inappwebview_plugin
 {
   // static
   void FlutterInappwebviewWindowsPlugin::RegisterWithRegistrar(
-    flutter::PluginRegistrarWindows* registrar)
+    flutter::PluginRegistrarWindows* registrar,
+    FlutterDesktopMessengerRef engineMessenger)
   {
-    auto plugin = std::make_unique<FlutterInappwebviewWindowsPlugin>(registrar);
+    auto plugin = std::make_unique<FlutterInappwebviewWindowsPlugin>(registrar, engineMessenger);
     registrar->AddPlugin(std::move(plugin));
   }
 
-  FlutterInappwebviewWindowsPlugin::FlutterInappwebviewWindowsPlugin(flutter::PluginRegistrarWindows* registrar)
-    : registrar(registrar)
+  FlutterInappwebviewWindowsPlugin::FlutterInappwebviewWindowsPlugin(flutter::PluginRegistrarWindows* registrar,
+    FlutterDesktopMessengerRef engineMessenger)
+    : registrar(registrar),
+      messenger(std::make_unique<EngineBoundMessenger>(registrar->messenger(), engineMessenger))
   {
     webViewEnvironmentManager = std::make_unique<WebViewEnvironmentManager>(this);
     inAppWebViewManager = std::make_unique<InAppWebViewManager>(this);

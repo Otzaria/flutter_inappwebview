@@ -3,6 +3,8 @@
 
 #include <flutter/plugin_registrar_windows.h>
 
+#include "types/engine_bound_messenger.h"
+
 namespace flutter_inappwebview_plugin
 {
   class WebViewEnvironmentManager;
@@ -16,6 +18,8 @@ namespace flutter_inappwebview_plugin
   class FlutterInappwebviewWindowsPlugin : public flutter::Plugin {
   public:
     flutter::PluginRegistrarWindows* registrar;
+    // Use this instead of registrar->messenger() (Otzaria/otzaria#8447).
+    std::unique_ptr<EngineBoundMessenger> messenger;
     std::unique_ptr<WebViewEnvironmentManager> webViewEnvironmentManager;
     std::unique_ptr<InAppWebViewManager> inAppWebViewManager;
     std::unique_ptr<InAppBrowserManager> inAppBrowserManager;
@@ -24,9 +28,11 @@ namespace flutter_inappwebview_plugin
     std::unique_ptr<PlatformUtil> platformUtil;
     std::unique_ptr<FileDropManager> fileDropManager;
 
-    static void RegisterWithRegistrar(flutter::PluginRegistrarWindows* registrar);
+    static void RegisterWithRegistrar(flutter::PluginRegistrarWindows* registrar,
+      FlutterDesktopMessengerRef engineMessenger);
 
-    FlutterInappwebviewWindowsPlugin(flutter::PluginRegistrarWindows* registrar);
+    FlutterInappwebviewWindowsPlugin(flutter::PluginRegistrarWindows* registrar,
+      FlutterDesktopMessengerRef engineMessenger);
 
     virtual ~FlutterInappwebviewWindowsPlugin();
 

@@ -41,7 +41,7 @@ namespace flutter_inappwebview_plugin
 
   InAppWebViewManager::InAppWebViewManager(const FlutterInappwebviewWindowsPlugin* plugin)
     : plugin(plugin),
-    ChannelDelegate(plugin->registrar->messenger(), InAppWebViewManager::METHOD_CHANNEL_NAME)
+    ChannelDelegate(plugin->messenger.get(), InAppWebViewManager::METHOD_CHANNEL_NAME)
   {
     {
       const std::lock_guard<std::mutex> lock(shared_resources_mutex_);
@@ -205,7 +205,7 @@ namespace flutter_inappwebview_plugin
       webView->reparent(flutterViewHwnd);
       const auto hostHwnd = webView->hostWindow();
       const bool hostedInWindow = webView->isHostedInWindow();
-      auto customPlatformView = std::make_unique<CustomPlatformView>(plugin->registrar->messenger(),
+      auto customPlatformView = std::make_unique<CustomPlatformView>(plugin->messenger.get(),
         plugin->registrar->texture_registrar(),
         hostedInWindow ? nullptr : graphics_context(),
         hostHwnd,
@@ -301,7 +301,7 @@ namespace flutter_inappwebview_plugin
         if (alive.expired()) return;
 
         const bool hostedInWindow = inAppWebView->isHostedInWindow();
-        auto customPlatformView = std::make_unique<CustomPlatformView>(plugin->registrar->messenger(),
+        auto customPlatformView = std::make_unique<CustomPlatformView>(plugin->messenger.get(),
           plugin->registrar->texture_registrar(),
           hostedInWindow ? nullptr : graphics_context(),
           hostWindow,
