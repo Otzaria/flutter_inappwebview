@@ -117,13 +117,22 @@ void webkit_user_content_manager_remove_all_scripts(WebKitUserContentManager* ma
   ++manager->rebuilds;
   manager->scripts.clear();
 }
+void webkit_user_content_manager_remove_script(WebKitUserContentManager* manager,
+                                              WebKitUserScript* script) {
+  ++manager->rebuilds;
+  auto& scripts = manager->scripts;
+  scripts.erase(std::find(scripts.begin(), scripts.end(), script->source));
+}
 struct UserContentController {
   WebKitUserContentManager* content_manager_;
+  std::vector<WebKitUserScript*> webkit_scripts_;
   std::vector<std::unique_ptr<PluginScript>> plugin_scripts_;
   std::vector<std::shared_ptr<UserScript>> document_start_scripts_, document_end_scripts_;
   explicit UserContentController(WebKitUserContentManager* manager) : content_manager_(manager) {}
   void registerScriptMessageHandlerWithReply(const std::string&) {}
   WebKitUserScript* createWebKitUserScript(const std::shared_ptr<UserScript>&) const;
+  void addWebKitScript(WebKitUserScript*);
+  void removeWebKitScripts();
   void rebuildScripts();
   void addPluginScript(std::unique_ptr<PluginScript>);
   void replacePluginScript(std::unique_ptr<PluginScript>);
@@ -216,8 +225,12 @@ for signature in ['WebKitUserScript* UserContentController::createWebKitUserScri
                   'void UserContentController::rebuildScripts()',
                   'void UserContentController::addPluginScript(']:
     code += method(UCC, signature)
-if 'void UserContentController::replacePluginScript(' in source(UCC):
-    code += method(UCC, 'void UserContentController::replacePluginScript(')
+# Not every revision has these.
+for signature in ['void UserContentController::addWebKitScript(',
+                  'void UserContentController::removeWebKitScripts(',
+                  'void UserContentController::replacePluginScript(']:
+    if signature in source(UCC):
+        code += method(UCC, signature)
 for signature in ['bool InAppWebView::acceptsConsoleMessage(',
                   'void InAppWebView::setConsoleMessageListener(',
                   'void InAppWebView::updateConsoleMessagePolicy()',

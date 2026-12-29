@@ -729,11 +729,10 @@ class InAppWebView : public TextureWebViewApi {
   double context_menu_x_ = 0;  // Mouse position when context menu was requested
   double context_menu_y_ = 0;
   int context_probe_flags_ = 0;  // 1 editable, 2 has a selection
-  // The view of the last real input. Related views share a script manager, so a
-  // context menu message alone does not say which of them was clicked. Only
-  // compared, never dereferenced: the view may be gone.
-  static const InAppWebView* last_input_view_;
-  void NoteUserInput();
+  // The view where a menu was last asked for. Related views share a script
+  // manager, so a context menu message alone does not say which of them it was.
+  // Only compared, never dereferenced: the view may be gone.
+  static const InAppWebView* context_menu_view_;
   double texture_offset_x_ = 0;  // Texture offset within the Flutter window
   double texture_offset_y_ = 0;
 

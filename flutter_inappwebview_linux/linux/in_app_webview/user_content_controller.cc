@@ -43,24 +43,11 @@ UserContentController::~UserContentController() {
                        WEBKIT_IS_WEB_VIEW(webview_) &&
                        WEBKIT_IS_USER_CONTENT_MANAGER(content_manager_);
 
-  // Unregister all message handlers
+  // A related view may still use the manager. Take away only what belongs to this
+  // one, and leave the message handlers registered: they go with the manager.
   if (manager_valid) {
-    for (const auto& name : registered_message_handlers_) {
-      webkit_user_content_manager_unregister_script_message_handler(content_manager_, name.c_str(),
-                                                                    nullptr);
-    }
-    for (const auto& name : registered_message_handlers_with_reply_) {
-      webkit_user_content_manager_unregister_script_message_handler(content_manager_, name.c_str(),
-                                                                    nullptr);
-    }
-  }
-  registered_message_handlers_.clear();
-  registered_message_handlers_with_reply_.clear();
-  script_message_with_reply_handlers_.clear();
-
-  // Clear all scripts when destroyed
-  if (manager_valid) {
-    webkit_user_content_manager_remove_all_scripts(content_manager_);
+    removeWebKitScripts();
+    g_signal_handlers_disconnect_by_data(content_manager_, this);
   }
 
   document_start_scripts_.clear();
@@ -81,11 +68,7 @@ void UserContentController::addUserScript(std::shared_ptr<UserScript> userScript
   }
 
   // Create and add WebKit user script
-  WebKitUserScript* wkScript = createWebKitUserScript(userScript);
-  if (wkScript != nullptr) {
-    webkit_user_content_manager_add_script(content_manager_, wkScript);
-    webkit_user_script_unref(wkScript);
-  }
+  addWebKitScript(createWebKitUserScript(userScript));
 }
 
 void UserContentController::removeUserScriptAt(size_t index,
@@ -119,19 +102,7 @@ void UserContentController::removeAllUserScripts() {
   document_start_scripts_.clear();
   document_end_scripts_.clear();
 
-  if (content_manager_ != nullptr) {
-    // Remove all scripts from WebKit (this also removes plugin scripts)
-    webkit_user_content_manager_remove_all_scripts(content_manager_);
-
-    // Re-add plugin scripts (they should persist)
-    for (const auto& pluginScript : plugin_scripts_) {
-      WebKitUserScript* wkScript = newPluginUserScript(*pluginScript);
-      if (wkScript != nullptr) {
-        webkit_user_content_manager_add_script(content_manager_, wkScript);
-        webkit_user_script_unref(wkScript);
-      }
-    }
-  }
+  rebuildScripts();  // the plugin scripts persist
 }
 
 const std::vector<std::shared_ptr<UserScript>>& UserContentController::getUserScripts(
@@ -223,11 +194,7 @@ void UserContentController::addPluginScript(std::unique_ptr<PluginScript> plugin
     registerScriptMessageHandlerWithReply(handlerName);
   }
 
-  WebKitUserScript* wkScript = newPluginUserScript(*pluginScript);
-  if (wkScript != nullptr) {
-    webkit_user_content_manager_add_script(content_manager_, wkScript);
-    webkit_user_script_unref(wkScript);
-  }
+  addWebKitScript(newPluginUserScript(*pluginScript));
 
   plugin_scripts_.push_back(std::move(pluginScript));
 }
@@ -312,37 +279,38 @@ WebKitUserScript* UserContentController::createWebKitUserScript(
   );
 }
 
+void UserContentController::addWebKitScript(WebKitUserScript* script) {
+  if (script == nullptr) return;
+  webkit_user_content_manager_add_script(content_manager_, script);
+  webkit_scripts_.push_back(script);
+}
+
+void UserContentController::removeWebKitScripts() {
+  for (WebKitUserScript* script : webkit_scripts_) {
+    webkit_user_content_manager_remove_script(content_manager_, script);
+    webkit_user_script_unref(script);
+  }
+  webkit_scripts_.clear();
+}
+
 void UserContentController::rebuildScripts() {
   if (content_manager_ == nullptr) {
     return;
   }
 
-  // Remove all scripts
-  webkit_user_content_manager_remove_all_scripts(content_manager_);
+  removeWebKitScripts();
 
   // Re-add plugin scripts first (they take priority)
   for (const auto& pluginScript : plugin_scripts_) {
-    WebKitUserScript* wkScript = newPluginUserScript(*pluginScript);
-    if (wkScript != nullptr) {
-      webkit_user_content_manager_add_script(content_manager_, wkScript);
-      webkit_user_script_unref(wkScript);
-    }
+    addWebKitScript(newPluginUserScript(*pluginScript));
   }
 
   // Re-add user scripts
   for (const auto& script : document_start_scripts_) {
-    WebKitUserScript* wkScript = createWebKitUserScript(script);
-    if (wkScript != nullptr) {
-      webkit_user_content_manager_add_script(content_manager_, wkScript);
-      webkit_user_script_unref(wkScript);
-    }
+    addWebKitScript(createWebKitUserScript(script));
   }
   for (const auto& script : document_end_scripts_) {
-    WebKitUserScript* wkScript = createWebKitUserScript(script);
-    if (wkScript != nullptr) {
-      webkit_user_content_manager_add_script(content_manager_, wkScript);
-      webkit_user_script_unref(wkScript);
-    }
+    addWebKitScript(createWebKitUserScript(script));
   }
 }
 

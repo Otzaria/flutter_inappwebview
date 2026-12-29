@@ -80,7 +80,6 @@
 #include "../utils/log.h"
 #include "../utils/uri.h"
 #include "../wpe_clipboard/wpe_clipboard_backend.h"
-#include "editing_chord.h"
 #include "in_app_webview_manager.h"
 #include "paste_text.h"
 #include "simd_convert.h"
@@ -381,12 +380,7 @@ void InAppWebView::AttachChannel(FlBinaryMessenger* messenger, const std::string
   }
 }
 
-const InAppWebView* InAppWebView::last_input_view_ = nullptr;
-
-void InAppWebView::NoteUserInput() {
-  last_input_view_ = this;
-  NoteWpeClipboardUserInput();
-}
+const InAppWebView* InAppWebView::context_menu_view_ = nullptr;
 
 InAppWebView::~InAppWebView() {
   has_console_message_listener_ = false;
@@ -1022,7 +1016,7 @@ void InAppWebView::RegisterEventHandlers() {
                      G_CALLBACK(+[](WebKitUserContentManager*, JSCValue* value, gpointer data) {
                        auto* self = static_cast<InAppWebView*>(data);
                        // Related views share the manager and all get the message.
-                       if (last_input_view_ != self) return;
+                       if (context_menu_view_ != self) return;
                        self->context_probe_flags_ = jsc_value_to_int32(value);
                        self->OpenContextMenu(nullptr, self->last_hit_test_result_);
                      }),
@@ -3625,11 +3619,12 @@ void InAppWebView::SetCursorPos(double x, double y) {
 void InAppWebView::SetPointerButton(int kind, int button, int clickCount) {
   if (kind == static_cast<int>(WpePointerEventKind::Down) ||
       kind == static_cast<int>(WpePointerEventKind::Up)) {
-    NoteUserInput();
+    NoteWpeClipboardUserInput();
   }
   // Hide all popups on any button DOWN (kind=1 is Down per WpePointerEventKind enum)
   if (kind == static_cast<int>(WpePointerEventKind::Down)) {
     HideAllPopups();
+    if (button == 2) context_menu_view_ = this;
   }
 
 #ifdef HAVE_WPE_PLATFORM
@@ -3887,17 +3882,21 @@ void InAppWebView::SetScrollDelta(double dx, double dy) {
 
 void InAppWebView::SendKeyEvent(int type, int64_t keyCode, int scanCode, int modifiers,
                                 const std::string& characters, uint32_t timestamp) {
-  if (type == 0 || type == 1) NoteUserInput();  // down, up
+  if (type == 0 || type == 1) NoteWpeClipboardUserInput();  // down, up
   // Intercept clipboard shortcuts on key down (type=0)
   // Modifiers: Control=1, Shift=2, Alt=4, Meta=8
   const bool isCtrl = (modifiers & 1) != 0;
   const bool isShift = (modifiers & 2) != 0;
   const bool isKeyDown = (type == 0);
 
+  // The Menu key or Shift+F10.
+  if (isKeyDown && (keyCode == 0xff67 || (isShift && keyCode == 0xffc7))) context_menu_view_ = this;
+
   if (isCtrl && isKeyDown && webview_ != nullptr) {
     // Check for clipboard and common editing shortcuts
     // keyCode is XKB keysym, lowercase letters are 0x61-0x7a
-    switch (EditingChordKeysym(keyCode, scanCode)) {
+    // custom_platform_view.dart sends the Latin letter also on other layouts.
+    switch (keyCode) {
       case 0x63:  // 'c' - Copy
         copyToClipboard();
         return;  // Don't send the key event to WebKit
@@ -3984,7 +3983,7 @@ void InAppWebView::SendKeyEvent(int type, int64_t keyCode, int scanCode, int mod
 void InAppWebView::SendTouchEvent(
     int type, int id, double x, double y,
     const std::vector<std::tuple<int, double, double, int>>& touchPoints) {
-  if (type == 0 || type == 1) NoteUserInput();  // down, up
+  if (type == 0 || type == 1) NoteWpeClipboardUserInput();  // down, up
 #ifdef HAVE_WPE_PLATFORM
   if (wpe_view_ == nullptr)
     return;
@@ -7094,7 +7093,7 @@ void InAppWebView::saveWebArchive(const std::string& filePath, bool autoname,
 }
 
 void InAppWebView::copyToClipboard() {
-  NoteUserInput();  // the menu, a shortcut or the host application
+  NoteWpeClipboardUserInput();  // the menu, a shortcut or the host application
   if (webview_ == nullptr) return;
 
   getSelectedText([this](const std::optional<std::string>& text) {
@@ -7108,7 +7107,7 @@ void InAppWebView::copyToClipboard() {
 }
 
 void InAppWebView::cutToClipboard() {
-  NoteUserInput();
+  NoteWpeClipboardUserInput();
   if (webview_ == nullptr) return;
 
   getSelectedText([this](const std::optional<std::string>& text) {

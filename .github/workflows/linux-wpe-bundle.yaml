@@ -53,10 +53,6 @@ jobs:
         run: python3 flutter_inappwebview_linux/linux/test/run_activity_state_test.py
       - name: Test host lifetime and asynchronous dialogs
         run: python3 flutter_inappwebview_linux/linux/test/run_host_lifetime_test.py
-      - name: Test editing chords on non-Latin layouts
-        run: |
-          g++ -std=c++17 -Wall -Wextra -Werror flutter_inappwebview_linux/linux/test/editing_chord_test.cc -o /tmp/editing_chord_test
-          /tmp/editing_chord_test
       - name: Test explicit GDK scale parsing
         run: flutter_inappwebview_linux/linux/test/run_gdk_scale_test.sh
       - name: Test WPEPlatform SDK dependency probe

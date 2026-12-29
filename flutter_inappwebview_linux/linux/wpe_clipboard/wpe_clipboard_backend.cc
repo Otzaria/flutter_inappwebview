@@ -64,8 +64,10 @@ void* LoadObject(const char* name) {
 
 }  // namespace
 
-extern "C" __attribute__((visibility("default"))) struct wpe_loader_interface
-    _wpe_loader_interface = {LoadObject, nullptr, nullptr, nullptr, nullptr};
+extern "C" {  // a block: GCC warns about 'extern "C"' on a definition with a value
+__attribute__((visibility("default"))) struct wpe_loader_interface _wpe_loader_interface = {
+    LoadObject, nullptr, nullptr, nullptr, nullptr};
+}
 
 namespace flutter_inappwebview_plugin {
 

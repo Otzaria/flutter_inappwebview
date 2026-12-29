@@ -270,7 +270,10 @@ void main() {
       PhysicalKeyboardKey.keyZ: 'ז',
     };
     editing.forEach(press);
-    expect(nativeKeys, hasLength(editing.length * 3));
+    expect(
+      nativeKeys.map((key) => String.fromCharCode(key['keyCode'])).join(),
+      'aaacccvvvxxxyyyzzz',
+    );
     expect(hostKeys, isEmpty);
 
     // Any other key still reaches the application, and so does an editing
@@ -282,6 +285,73 @@ void main() {
       LogicalKeyboardKey.controlLeft,
       platform: 'linux',
     );
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a letter typed with AltGr is not an editing chord', (
+    tester,
+  ) async {
+    await mount(tester);
+    // AltGr may arrive as Ctrl+right Alt, or as its own key next to Ctrl.
+    for (final (physical, logical) in [
+      (PhysicalKeyboardKey.altRight, LogicalKeyboardKey.altRight),
+      (PhysicalKeyboardKey.altRight, LogicalKeyboardKey.altGraph),
+    ]) {
+      dispatch(
+        const KeyDownEvent(
+          physicalKey: PhysicalKeyboardKey.controlLeft,
+          logicalKey: LogicalKeyboardKey.controlLeft,
+          timeStamp: Duration.zero,
+        ),
+      );
+      dispatch(
+        KeyDownEvent(
+          physicalKey: physical,
+          logicalKey: logical,
+          timeStamp: Duration.zero,
+        ),
+      );
+      nativeKeys.clear();
+      for (final (key, letter) in [
+        (PhysicalKeyboardKey.keyC, 'ć'),
+        (PhysicalKeyboardKey.keyX, 'ź'),
+      ]) {
+        final typed = LogicalKeyboardKey(letter.runes.first);
+        dispatch(
+          KeyDownEvent(
+            physicalKey: key,
+            logicalKey: typed,
+            character: letter,
+            timeStamp: Duration.zero,
+          ),
+        );
+        dispatch(
+          KeyUpEvent(
+            physicalKey: key,
+            logicalKey: typed,
+            timeStamp: Duration.zero,
+          ),
+        );
+      }
+      expect(nativeKeys, hasLength(4));
+      expect(
+        nativeKeys.map((key) => key['keyCode']),
+        everyElement(greaterThan(0x7e)),
+      );
+      expect(hostKeys, isEmpty);
+      for (final (physical, logical) in [
+        (physical, logical),
+        (PhysicalKeyboardKey.controlLeft, LogicalKeyboardKey.controlLeft),
+      ]) {
+        dispatch(
+          KeyUpEvent(
+            physicalKey: physical,
+            logicalKey: logical,
+            timeStamp: Duration.zero,
+          ),
+        );
+      }
+    }
     await tester.pumpWidget(const SizedBox());
   });
 

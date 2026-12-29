@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run the production clipboard backend, paste and page scripts on real WPE WebKit.
 
-Needs the WPE SDK, GTK and a display (xvfb-run). The backend is built as a shared
+Needs the WPE SDK, GTK, nlohmann-json and a display (xvfb-run). The backend is built as a shared
 library, as in the plugin, and no libWPEBackend-default.so may be installed.
 """
 import os
@@ -26,16 +26,27 @@ with tempfile.TemporaryDirectory(prefix='clipboard-webkit-test-') as directory:
     (build / 'page_scripts_under_test.inc').write_text(
         'constexpr char kClipboardWriteJs[] = %s;\nconstexpr char kContextMenuProbeJs[] = %s;\n'
         % (page_script('clipboard_write_js.h'), page_script('context_menu_probe_js.h')))
+    # user_content_controller.h needs only the name of Flutter's value type.
+    (build / 'flutter_linux').mkdir()
+    (build / 'flutter_linux/flutter_linux.h').write_text(
+        '#pragma once\n#include <glib.h>\ntypedef struct _FlValue FlValue;\n')
     flags = shlex.split(subprocess.check_output(
         ['pkg-config', '--cflags', '--libs', 'wpe-webkit-2.0', 'wpe-platform-2.0',
          'wpe-platform-headless-2.0', 'wpe-1.0', 'gtk+-3.0'], text=True))
+    # The plugin may be built with either compiler; their warnings differ.
+    for name in ('g++', 'clang++'):
+        subprocess.run([name, '-std=c++17', '-Wall', '-Werror', '-Wno-deprecated-declarations',
+                        '-fsyntax-only', str(linux / 'wpe_clipboard/wpe_clipboard_backend.cc'),
+                        *flags], check=True)
     compiler = [os.environ.get('CXX', 'c++'), '-std=c++17', '-Wall', '-Werror',
                 '-Wno-deprecated-declarations', '-I', str(build)]
     subprocess.run([*compiler, '-shared', '-fPIC',
                     str(linux / 'wpe_clipboard/wpe_clipboard_backend.cc'),
                     '-o', str(build / 'libclipboard_backend.so'), *flags], check=True)
     executable = build / 'clipboard-webkit-test'
-    subprocess.run([*compiler, str(test / 'clipboard_webkit_test.cc'), '-o', str(executable),
+    subprocess.run([*compiler, str(test / 'clipboard_webkit_test.cc'),
+                    str(linux / 'in_app_webview/user_content_controller.cc'),
+                    str(linux / 'types/plugin_script.cc'), '-o', str(executable),
                     '-L', str(build), '-lclipboard_backend', '-Wl,-rpath,' + str(build), *flags],
                    check=True)
     environment = {**os.environ, 'LIBGL_ALWAYS_SOFTWARE': '1'}

@@ -1,9 +1,11 @@
 ## Unreleased
 
 - Copy and cut on WPEPlatform no longer abort the application: the plugin itself is the libwpe pasteboard backend, backed by the GTK clipboard, whatever the library search path is.
-- Choose Ctrl+A/C/V/X/Y/Z by the key's place on layouts whose keys type no ASCII, such as Hebrew, in the native view and in the Flutter shortcut routing alike.
+- Choose Ctrl+A/C/V/X/Y/Z by the key's place on layouts whose keys type no ASCII, such as Hebrew. Letters typed with AltGr are left alone.
 - Paste into the focused frame. A paste of 8 KB or more with several lines no longer takes time that grows with the square of its lines.
 - Open the native editing menu on a right click that the page did not handle on WPEPlatform, and report it through `onCreateContextMenu`. Add `navigator.clipboard.writeText` where the page has no Clipboard API.
+
+- Closing a related view no longer removes the scripts and message handlers of the view it shares a script manager with.
 
 - Make WebView disposal idempotent, stop pending input immediately, and release late creation results without notifying disposed owners.
 

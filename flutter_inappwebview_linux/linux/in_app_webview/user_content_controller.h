@@ -65,6 +65,7 @@ class UserContentController {
   std::vector<std::shared_ptr<UserScript>> document_start_scripts_;
   std::vector<std::shared_ptr<UserScript>> document_end_scripts_;
   std::vector<std::unique_ptr<PluginScript>> plugin_scripts_;
+  std::vector<WebKitUserScript*> webkit_scripts_;
   std::vector<std::string> registered_message_handlers_;
   std::vector<std::string> registered_message_handlers_with_reply_;
 
@@ -73,6 +74,11 @@ class UserContentController {
 
   // Helper to convert UserScript to WebKitUserScript
   WebKitUserScript* createWebKitUserScript(const std::shared_ptr<UserScript>& userScript) const;
+
+  // Add a script to WebKit and keep it, so that only this view's are removed:
+  // related views share one content manager.
+  void addWebKitScript(WebKitUserScript* script);
+  void removeWebKitScripts();
 
   // Rebuild all scripts (called after add/remove)
   void rebuildScripts();

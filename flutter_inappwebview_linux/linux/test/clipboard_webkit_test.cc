@@ -10,12 +10,29 @@
 #include <string>
 
 #include "../in_app_webview/paste_text.h"
+#include "../in_app_webview/user_content_controller.h"
 #include "../wpe_clipboard/wpe_clipboard_backend.h"
 #include "page_scripts_under_test.inc"
 
 using flutter_inappwebview_plugin::InsertPastedText;
 using flutter_inappwebview_plugin::InstallWpeClipboardBackend;
 using flutter_inappwebview_plugin::NoteWpeClipboardUserInput;
+using flutter_inappwebview_plugin::PluginScript;
+using flutter_inappwebview_plugin::UserContentController;
+using flutter_inappwebview_plugin::UserScriptInjectionTime;
+
+// The rest of these two classes converts Flutter values, which this test has none of.
+namespace flutter_inappwebview_plugin {
+ContentWorld::ContentWorld(const std::string& name) : name(name) {}
+UserScript::UserScript(const std::optional<std::string>& groupName, const std::string& source,
+                       UserScriptInjectionTime injectionTime, bool forMainFrameOnly,
+                       const std::optional<std::vector<std::string>>& allowedOriginRules,
+                       std::shared_ptr<ContentWorld> contentWorld)
+    : groupName(groupName), source(source), injectionTime(injectionTime),
+      forMainFrameOnly(forMainFrameOnly), allowedOriginRules(allowedOriginRules),
+      contentWorld(contentWorld) {}
+bool UserScript::operator==(const UserScript& other) const { return source == other.source; }
+}  // namespace flutter_inappwebview_plugin
 
 namespace {
 
@@ -61,42 +78,58 @@ std::string ClipboardText() {
 struct Page {
   WebKitWebView* view;
   WPEView* wpe;
-  int menus = 0, menu_flags = -1;
+  std::unique_ptr<UserContentController> scripts;
+  int loads = 0, menus = 0, menu_flags = -1;
 
-  explicit Page(WPEDisplay* display) {
-    view = WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW, "display", display, nullptr));
+  // With a related page, share its script manager as InAppWebView does.
+  explicit Page(WPEDisplay* display, Page* related = nullptr) {
+    view = WEBKIT_WEB_VIEW(
+        related == nullptr
+            ? g_object_new(WEBKIT_TYPE_WEB_VIEW, "display", display, nullptr)
+            : g_object_new(WEBKIT_TYPE_WEB_VIEW, "display", display, "related-view", related->view,
+                           "user-content-manager",
+                           webkit_web_view_get_user_content_manager(related->view), nullptr));
     wpe = webkit_web_view_get_wpe_view(view);
     g_signal_connect(wpe, "buffer-rendered",
                      G_CALLBACK(+[](WPEView* v, WPEBuffer* buffer, gpointer) {
                        wpe_view_buffer_released(v, buffer);
                      }), nullptr);
     WebKitUserContentManager* manager = webkit_web_view_get_user_content_manager(view);
-    auto add = [manager](WebKitUserScript* script) {
-      webkit_user_content_manager_add_script(manager, script);
-      webkit_user_script_unref(script);
+    scripts = std::make_unique<UserContentController>(view);
+    auto add = [this](const char* source, const char* world) {
+      scripts->addPluginScript(std::make_unique<PluginScript>(
+          "test", source, UserScriptInjectionTime::atDocumentStart, false, std::nullopt,
+          std::make_shared<flutter_inappwebview_plugin::ContentWorld>(world)));
     };
-    add(webkit_user_script_new(kClipboardWriteJs, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
-                               WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, nullptr, nullptr));
-    add(webkit_user_script_new_for_world(
-        kContextMenuProbeJs, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
-        WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, "menu-test", nullptr, nullptr));
-    Require(webkit_user_content_manager_register_script_message_handler(manager, "aagContextMenu",
-                                                                        "menu-test"),
-            "register the menu handler");
+    add(kClipboardWriteJs, "page");
+    add(kContextMenuProbeJs, "menu-test");
+    const bool registered = webkit_user_content_manager_register_script_message_handler(
+        manager, "aagContextMenu", "menu-test");
+    Require(registered == (related == nullptr), "register the menu handler once per manager");
     g_signal_connect(manager, "script-message-received::aagContextMenu",
                      G_CALLBACK(+[](WebKitUserContentManager*, JSCValue* value, gpointer data) {
                        auto* self = static_cast<Page*>(data);
                        ++self->menus;
                        self->menu_flags = jsc_value_to_int32(value);
                      }), this);
+    g_signal_connect(view, "load-changed",
+                     G_CALLBACK(+[](WebKitWebView*, WebKitLoadEvent event, gpointer data) {
+                       if (event == WEBKIT_LOAD_FINISHED) ++static_cast<Page*>(data)->loads;
+                     }), this);
     wpe_toplevel_resize(wpe_view_get_toplevel(wpe), 400, 400);
     wpe_view_map(wpe);
     wpe_view_focus_in(wpe);
+    Load();
+  }
+  void Load() {
+    const int before = loads;
     webkit_web_view_load_html(view, kPage, "http://clipboard.test/");
-    Until([this] { return !webkit_web_view_is_loading(view); }, "page load");
+    Until([this, before] { return loads > before; }, "page load");
     Until([this] { return Js("!!f.contentDocument.getElementById('t')") == "true"; }, "frame load");
   }
   ~Page() {
+    scripts.reset();
+    g_signal_handlers_disconnect_by_data(view, this);
     g_signal_handlers_disconnect_by_data(webkit_web_view_get_user_content_manager(view), this);
     g_object_unref(view);
   }
@@ -168,6 +201,7 @@ void TestPaste(Page& page) {
   page.Js("a.value = ''; events = []; a.focus()");
   InsertPastedText(page.view, "short\nline");
   page.Expect("a.value", "short\nline", "short paste");
+  const std::string undo = page.Js("document.queryCommandEnabled('undo')");
   // WebKit sends an input event for each line; what matters is that all are its own.
   page.Expect("events.length > 1 && events.every(e => e.endsWith(':true'))", "true",
               "short paste sends trusted events only");
@@ -183,13 +217,17 @@ void TestPaste(Page& page) {
   page.Js("i.focus(); a.value = ''; a.focus(); events = []");
   const gint64 start = g_get_monotonic_time();
   InsertPastedText(page.view, text.c_str());
-  page.Expect("a.value.length", "100000", "long paste");
+  page.Expect("a.value === ('x'.repeat(99) + '\\n').repeat(1000)", "true", "long paste");
   std::cout << "100 KB paste: " << (g_get_monotonic_time() - start) / 1000 << " ms\n";
+  std::cout << "undo after a short paste: " << undo << "\n";
+  page.Expect("document.queryCommandEnabled('undo')", undo, "undo as after a short paste");
   InsertPastedText(page.view, text.c_str());
   page.Expect("a.value.length", "200000", "second long paste");
   page.Js("i.focus()");
   page.Expect("events.filter(e => e.startsWith('change')).length", "1",
               "one change event for both pastes");
+  page.Expect("events.every(e => e.endsWith(':true'))", "true",
+              "long paste sends trusted events only");
 }
 
 void TestCopyButton(Page& page) {
@@ -217,6 +255,18 @@ void TestContextMenu(Page& page) {
   Require(page.menus == 2, "no menu where the page handles the right click");
 }
 
+// Closing a popup must not take the scripts of the page that opened it.
+void TestRelatedView(WPEDisplay* display, Page& page) {
+  {
+    Page popup(display, &page);
+    popup.Expect("typeof navigator.clipboard.writeText", "function", "the popup's scripts");
+  }
+  page.Load();
+  page.menus = 0;
+  TestCopyButton(page);
+  TestContextMenu(page);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -233,6 +283,7 @@ int main(int argc, char** argv) {
       TestPaste(page);
       TestCopyButton(page);
       TestContextMenu(page);
+      TestRelatedView(display, page);
     }
     g_object_unref(display);
   } catch (const std::exception& error) {

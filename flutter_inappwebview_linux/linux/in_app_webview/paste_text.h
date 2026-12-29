@@ -19,13 +19,13 @@ while (el) {
   else break;
 }
 if (!el) return false;
-const view = el.ownerDocument.defaultView;
-let t = text.replace(/\r\n?/g, '\n');
+const t = text.replace(/\r\n?/g, '\n');
+const escape = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 if (el.isContentEditable && el.contentEditable !== 'plaintext-only') {
   // One paragraph per line. Tabs and runs of spaces must survive collapsing.
-  const keepsSpaces = /^(pre|break-spaces)/.test(view.getComputedStyle(el).whiteSpace);
+  const keepsSpaces = /^(pre|break-spaces)/.test(el.ownerDocument.defaultView.getComputedStyle(el).whiteSpace);
   const line = l => {
-    l = l.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    l = escape(l);
     if (!keepsSpaces) {
       l = l.replace(/ (?= )|^ | $/g, '&nbsp;')
           .replace(/\t+/g, '<span style="white-space:pre">$&</span>');
@@ -34,33 +34,18 @@ if (el.isContentEditable && el.contentEditable !== 'plaintext-only') {
   };
   return el.ownerDocument.execCommand('insertHTML', false, t.split('\n').map(line).join(''));
 }
-if (el.tagName !== 'TEXTAREA' || el.readOnly || el.disabled) return false;
-const start = el.selectionStart, end = el.selectionEnd;
-if (el.maxLength >= 0) {
-  const room = Math.max(0, el.maxLength - (el.value.length - (end - start)));
-  if (t.length > room) t = t.slice(0, room).replace(/[\uD800-\uDBFF]$/, '');
+if (el.tagName !== 'TEXTAREA') return false;
+// One edit of WebKit's own: undo, maxlength and the page's events work as usual.
+const value = el.value, start = el.selectionStart, tail = value.slice(el.selectionEnd);
+const insert = (command, data) => el.ownerDocument.execCommand(command, false, data);
+if (!insert('insertHTML', escape(t) + (t.endsWith('\n') ? '\n' : ''))) return false;
+// WebKit may drop line breaks at the very end of the text.
+const whole = value.slice(0, start) + t;
+const missing = whole.length + tail.length - el.value.length;
+if (missing > 0 && t.endsWith('\n'.repeat(missing)) &&
+    el.value === whole.slice(0, -missing) + tail) {
+  insert('insertText', '\n'.repeat(missing));
 }
-if (!t) return true;
-const init = {bubbles: true, composed: true, inputType: 'insertFromPaste', data: t};
-if (!el.dispatchEvent(new view.InputEvent('beforeinput', {...init, cancelable: true}))) return true;
-el.setRangeText(t, start, end, 'end');
-if (el.selectionEnd === el.value.length) el.scrollTop = el.scrollHeight;
-// WebKit does not count setRangeText as an edit by the user, so it sends no
-// change event for it. Send one on blur, unless typing made WebKit send its own.
-const pending = globalThis.pendingChange ||= new WeakSet();
-if (!pending.has(el)) {
-  pending.add(el);
-  const finish = event => {
-    if (event.type === 'change' && !event.isTrusted) return;
-    pending.delete(el);
-    el.removeEventListener('change', finish);
-    el.removeEventListener('blur', finish);
-    if (event.type === 'blur') el.dispatchEvent(new view.Event('change', {bubbles: true}));
-  };
-  el.addEventListener('change', finish);
-  el.addEventListener('blur', finish);
-}
-el.dispatchEvent(new view.InputEvent('input', init));
 return true;
 )JS";
 
