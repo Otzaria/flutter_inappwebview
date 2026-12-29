@@ -1,7 +1,6 @@
 ## Unreleased
 
 - Return the keyboard focus to the Flutter view when a composition-mode WebView is hidden or paused; it stayed on the hidden host window and the app received no keys until a click.
-- Do not touch the Flutter messenger after the engine detached it: destroying the view controller with a live WebView (WM_DESTROY) no longer crashes in FlutterDesktopMessengerSetCallback while the WebView unregisters its channels.
 - Keep native bounds, HTML and popup rasterization, and local pointer coordinates aligned under uniform Flutter UI scaling. Follow paint-only scale changes in composition and HWND modes without recreating the WebView; native window positions and overlay cuts continue to use window DPI.
 
 - Match HWND overlay cuts to the hit-tested Flutter subtree, refresh page previews when a persistent partial cover expands to a dialog, and release decoded previews without retaining them in the shared image cache.
@@ -10,6 +9,7 @@
 - Treat custom-scheme contentEncoding as a charset in a derived Content-Type, preserve explicit MIME/header values and real HTTP content codings, and reject control-byte injection in fallback encodings.
 - Filter console levels before payload formatting and Flutter IPC, batch native delivery, and update console listener gates across rebuilds and keep-alive reuse. Inline publishers stay disabled until a live Dart controller attaches, including delayed keep-alive creation.
 - Keep creation parameters immutable while the retained widget delegate reads the latest widget key during rebuilds.
+- Do not touch the Flutter messenger after the engine detached it: destroying the view controller with a live WebView (WM_DESTROY) no longer crashes in FlutterDesktopMessengerSetCallback while the WebView unregisters its channels.
 
 ## 0.7.0-beta.3
 
