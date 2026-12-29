@@ -7100,28 +7100,51 @@ void InAppWebView::cutToClipboard() {
 namespace {
 
 // WebKit's InsertText takes time that grows with the square of the number of
-// lines (100 KB: seconds, 1 MB: minutes). For long multi-line text going into a
-// text field, set the field directly, in an isolated world so the page's scripts
-// get nothing but the field's new value. Everything else keeps InsertText.
-constexpr char kInsertLongTextJs[] = R"JS(
+// lines. A text field is therefore set directly, from an isolated world, so the
+// page's scripts get no paste event, only the usual input events. Anything else
+// (contenteditable, a frame of another origin) keeps InsertText.
+constexpr char kInsertIntoFieldJs[] = R"JS(
 let el = document.activeElement;
-while (el && el.tagName === 'IFRAME' && el.contentDocument) el = el.contentDocument.activeElement;
-if (!el || el.tagName !== 'TEXTAREA' || el.readOnly || el.disabled || el.maxLength >= 0) return false;
-el.setRangeText(text.replace(/\r\n?/g, '\n'), el.selectionStart, el.selectionEnd, 'end');
-el.dispatchEvent(new el.ownerDocument.defaultView.InputEvent('input', {bubbles: true, inputType: 'insertFromPaste'}));
+while (el) {
+  if (el.tagName === 'IFRAME' && el.contentDocument) el = el.contentDocument.activeElement;
+  else if (el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+  else break;
+}
+// A long multi-line paste into a rich editor goes in as one paragraph per line.
+// Short or single-line text, and plain-text-only editors, keep InsertText.
+if (el && el.isContentEditable && el.contentEditable !== 'plaintext-only' &&
+    text.length >= 8192 && text.includes('\n')) {
+  const line = l => '<div>' + (l.replace(/&/g, '&amp;').replace(/</g, '&lt;')
+      .replace(/\t/g, '    ').replace(/ (?= )|^ | $/g, '&nbsp;') || '<br>') + '</div>';
+  return el.ownerDocument.execCommand(
+      'insertHTML', false, text.replace(/\r\n?/g, '\n').split('\n').map(line).join(''));
+}
+if (!el || (el.tagName !== 'TEXTAREA' && el.tagName !== 'INPUT') || el.selectionStart === null) return false;
+if (el.readOnly || el.disabled) return true;
+let t = text.replace(/\r\n?/g, '\n');
+if (el.tagName === 'INPUT') t = t.replace(/\n/g, ' ');
+const start = el.selectionStart, end = el.selectionEnd;
+if (el.maxLength >= 0) {
+  const room = Math.max(0, el.maxLength - (el.value.length - (end - start)));
+  if (t.length > room) t = t.slice(0, room).replace(/[\uD800-\uDBFF]$/, '');
+}
+if (!t) return true;
+const Input = el.ownerDocument.defaultView.InputEvent;
+const init = {bubbles: true, composed: true, inputType: 'insertFromPaste'};
+if (!el.dispatchEvent(new Input('beforeinput', Object.assign({cancelable: true}, init)))) return true;
+el.setRangeText(t, start, end, 'end');
+if (el.selectionEnd === el.value.length) el.scrollTop = el.scrollHeight;
+el.addEventListener('blur', () => el.dispatchEvent(new Event('change', {bubbles: true})), {once: true});
+el.dispatchEvent(new Input('input', init));
 return true;
 )JS";
 
 void InsertPastedText(WebKitWebView* view, const gchar* text) {
-  if (strlen(text) < 8192 || strchr(text, '\n') == nullptr) {
-    webkit_web_view_execute_editing_command_with_argument(view, "InsertText", text);
-    return;
-  }
   GVariantDict args;
   g_variant_dict_init(&args, nullptr);
   g_variant_dict_insert(&args, "text", "s", text);
   webkit_web_view_call_async_javascript_function(
-      view, kInsertLongTextJs, -1, g_variant_dict_end(&args), "aag-paste", nullptr, nullptr,
+      view, kInsertIntoFieldJs, -1, g_variant_dict_end(&args), "aag-paste", nullptr, nullptr,
       +[](GObject* source, GAsyncResult* result, gpointer data) {
         JSCValue* value = webkit_web_view_call_async_javascript_function_finish(
             WEBKIT_WEB_VIEW(source), result, nullptr);
