@@ -6,8 +6,10 @@
 #include <cstring>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <set>
 #include <sstream>
+#include <utility>
 
 #include "../utils/log.h"
 #include "../utils/util.h"
@@ -26,6 +28,13 @@ bool stale_filters_removed = false;
 std::set<std::string>& requestedIdentifiers() {
   static std::set<std::string> identifiers;
   return identifiers;
+}
+
+// Related views share one content manager, which keeps a single filter per identifier. Counts the
+// handlers that enforce each filter, so that it is removed only with the last of them.
+std::map<std::pair<WebKitUserContentManager*, std::string>, int>& filterUses() {
+  static std::map<std::pair<WebKitUserContentManager*, std::string>, int> uses;
+  return uses;
 }
 
 void onStaleFilterRemoved(GObject* source, GAsyncResult* result, gpointer user_data) {
@@ -86,7 +95,7 @@ ContentBlockerHandler::ContentBlockerHandler(WebKitUserContentManager* content_m
 
 ContentBlockerHandler::~ContentBlockerHandler() {
   finishRequest(false);
-  removeAllFilters();
+  removeOwnFilter();
 
   if (filter_store_ != nullptr) {
     g_object_unref(filter_store_);
@@ -112,7 +121,7 @@ void ContentBlockerHandler::setContentBlockers(FlValue* contentBlockers,
       fl_value_get_length(contentBlockers) == 0) {
     // No blockers - this is success (empty set)
     requested_identifier_ = std::string();
-    removeAllFilters();
+    removeOwnFilter();
     finishRequest(true);
     return;
   }
@@ -150,11 +159,20 @@ void ContentBlockerHandler::setContentBlockers(FlValue* contentBlockers,
   loadOrCompile(*requested_identifier_, jsonSource);
 }
 
-void ContentBlockerHandler::removeAllFilters() {
-  // Check if content_manager is still valid before calling WebKit API
-  // The content_manager becomes invalid when the webview is destroyed
-  if (content_manager_ != nullptr && WEBKIT_IS_USER_CONTENT_MANAGER(content_manager_)) {
-    webkit_user_content_manager_remove_all_filters(content_manager_);
+void ContentBlockerHandler::removeOwnFilter() {
+  if (applied_identifier_.empty()) {
+    return;
+  }
+
+  auto use = filterUses().find({content_manager_, applied_identifier_});
+  if (use != filterUses().end() && --use->second == 0) {
+    filterUses().erase(use);
+    // Check if content_manager is still valid before calling WebKit API
+    // The content_manager becomes invalid when the webview is destroyed
+    if (WEBKIT_IS_USER_CONTENT_MANAGER(content_manager_)) {
+      webkit_user_content_manager_remove_filter_by_id(content_manager_,
+                                                     applied_identifier_.c_str());
+    }
   }
   applied_identifier_.clear();
 }
@@ -434,12 +452,10 @@ void ContentBlockerHandler::filterReady(WebKitUserContentFilter* filter,
   }
 
   // Add the new filter, then retire the previous one.
-  if (content_manager_ != nullptr) {
+  if (content_manager_ != nullptr && applied_identifier_ != identifier) {
     webkit_user_content_manager_add_filter(content_manager_, filter);
-    if (!applied_identifier_.empty() && applied_identifier_ != identifier) {
-      webkit_user_content_manager_remove_filter_by_id(content_manager_,
-                                                     applied_identifier_.c_str());
-    }
+    ++filterUses()[{content_manager_, identifier}];
+    removeOwnFilter();
     applied_identifier_ = identifier;
   }
 

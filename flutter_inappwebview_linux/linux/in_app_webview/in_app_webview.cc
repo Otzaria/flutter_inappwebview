@@ -445,7 +445,7 @@ InAppWebView::~InAppWebView() {
   user_content_controller_.reset();
 
   // IMPORTANT: Clean up content blocker handler BEFORE the webview is destroyed
-  // The ContentBlockerHandler destructor calls removeAllFilters which needs a valid content manager
+  // The ContentBlockerHandler destructor calls removeOwnFilter which needs a valid content manager
   content_blocker_handler_.reset();
 
   for (auto& pair : pending_policy_decisions_) {

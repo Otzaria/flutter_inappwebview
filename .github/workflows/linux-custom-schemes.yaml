@@ -29,6 +29,8 @@ jobs:
         run: |
           python3 flutter_inappwebview_linux/linux/test/run_creation_backend_test.py
           python3 flutter_inappwebview_linux/linux/test/run_host_lifetime_test.py
+      - name: Test content blockers of related views on a shared content manager
+        run: python3 flutter_inappwebview_linux/linux/test/run_content_blocker_shared_manager_test.py
 
   webkit:
     name: WPE WebKit custom schemes (${{ matrix.arch }})

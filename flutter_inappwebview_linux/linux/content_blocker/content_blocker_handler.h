@@ -53,9 +53,10 @@ class ContentBlockerHandler {
                           std::function<void(bool success)> callback);
 
   /**
-   * Remove all content filters from the content manager.
+   * Remove the filter this handler enforces. The content manager can be shared with a related
+   * view, so the filter stays while another handler enforces the same rules.
    */
-  void removeAllFilters();
+  void removeOwnFilter();
 
   /**
    * Get the current filter identifier.
