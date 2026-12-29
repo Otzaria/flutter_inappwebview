@@ -7097,15 +7097,53 @@ void InAppWebView::cutToClipboard() {
   webkit_web_view_execute_editing_command(webview_, WEBKIT_EDITING_COMMAND_CUT);
 }
 
+namespace {
+
+// WebKit's InsertText takes time that grows with the square of the number of
+// lines (100 KB: seconds, 1 MB: minutes). For long multi-line text going into a
+// text field, set the field directly, in an isolated world so the page's scripts
+// get nothing but the field's new value. Everything else keeps InsertText.
+constexpr char kInsertLongTextJs[] = R"JS(
+let el = document.activeElement;
+while (el && el.tagName === 'IFRAME' && el.contentDocument) el = el.contentDocument.activeElement;
+if (!el || el.tagName !== 'TEXTAREA' || el.readOnly || el.disabled || el.maxLength >= 0) return false;
+el.setRangeText(text.replace(/\r\n?/g, '\n'), el.selectionStart, el.selectionEnd, 'end');
+el.dispatchEvent(new el.ownerDocument.defaultView.InputEvent('input', {bubbles: true, inputType: 'insertFromPaste'}));
+return true;
+)JS";
+
+void InsertPastedText(WebKitWebView* view, const gchar* text) {
+  if (strlen(text) < 8192 || strchr(text, '\n') == nullptr) {
+    webkit_web_view_execute_editing_command_with_argument(view, "InsertText", text);
+    return;
+  }
+  GVariantDict args;
+  g_variant_dict_init(&args, nullptr);
+  g_variant_dict_insert(&args, "text", "s", text);
+  webkit_web_view_call_async_javascript_function(
+      view, kInsertLongTextJs, -1, g_variant_dict_end(&args), "aag-paste", nullptr, nullptr,
+      +[](GObject* source, GAsyncResult* result, gpointer data) {
+        JSCValue* value = webkit_web_view_call_async_javascript_function_finish(
+            WEBKIT_WEB_VIEW(source), result, nullptr);
+        if (value == nullptr || !jsc_value_to_boolean(value)) {
+          webkit_web_view_execute_editing_command_with_argument(
+              WEBKIT_WEB_VIEW(source), "InsertText", static_cast<const gchar*>(data));
+        }
+        if (value != nullptr) g_object_unref(value);
+        g_free(data);
+      },
+      g_strdup(text));
+}
+
+}  // namespace
+
 void InAppWebView::pasteFromClipboard() {
   if (webview_ == nullptr) return;
 
   GtkClipboard* clipboard = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
   gchar* text = gtk_clipboard_wait_for_text(clipboard);
   if (text != nullptr && *text != '\0') {
-    // The editing command acts on the focused frame; a script would run in the
-    // main frame and type into whatever was focused there last.
-    webkit_web_view_execute_editing_command_with_argument(webview_, "InsertText", text);
+    InsertPastedText(webview_, text);
   }
   g_free(text);
 }
@@ -7168,9 +7206,7 @@ void InAppWebView::pasteAsPlainText() {
   GtkClipboard* clipboard = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
   gchar* text = gtk_clipboard_wait_for_text(clipboard);
   if (text != nullptr && *text != '\0') {
-    // The editing command acts on the focused frame; a script would run in the
-    // main frame and type into whatever was focused there last.
-    webkit_web_view_execute_editing_command_with_argument(webview_, "InsertText", text);
+    InsertPastedText(webview_, text);
   }
   g_free(text);
 }
