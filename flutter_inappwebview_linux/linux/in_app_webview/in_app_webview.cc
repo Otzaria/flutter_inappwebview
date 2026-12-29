@@ -52,7 +52,6 @@
 #include "../plugin_scripts_js/color_input_js.h"
 #include "../plugin_scripts_js/console_log_js.h"
 #include "../plugin_scripts_js/context_menu_probe_js.h"
-#include "../plugin_scripts_js/idle_animations_js.h"
 #include "../plugin_scripts_js/cursor_detection_js.h"
 #include "../plugin_scripts_js/date_input_js.h"
 #include "../plugin_scripts_js/intercept_ajax_request_js.h"
@@ -1105,9 +1104,6 @@ void InAppWebView::PrepareAndAddUserScripts() {
   user_content_controller_->addPluginScript(
       ContextMenuProbeJS::CONTEXT_MENU_PROBE_JS_PLUGIN_SCRIPT(pluginScriptsOriginAllowList));
 #endif
-
-  user_content_controller_->addPluginScript(
-      IdleAnimationsJS::IDLE_ANIMATIONS_JS_PLUGIN_SCRIPT(pluginScriptsOriginAllowList));
 
   // === Add clipboard writeText for page "copy" buttons ===
   user_content_controller_->addPluginScript(ClipboardWriteJS::CLIPBOARD_WRITE_JS_PLUGIN_SCRIPT(
