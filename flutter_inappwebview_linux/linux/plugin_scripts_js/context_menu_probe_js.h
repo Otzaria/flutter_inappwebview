@@ -43,7 +43,12 @@ class ContextMenuProbeJS {
   // Registered while the event is on its way down, so it runs after the page's
   // own window listeners. A page that stops propagation gets no menu from here.
   window.addEventListener('contextmenu', function(event) {
-    if (!event.isTrusted) return;
+    // A faked event that nobody cancels leaves WebKit a menu position, and the
+    // next real right click then blocks the mouse waiting for a menu.
+    if (!event.isTrusted) {
+      event.preventDefault();
+      return;
+    }
     // One left behind by a page that stopped the last click goes first.
     window.removeEventListener('contextmenu', decide, false);
     window.addEventListener('contextmenu', decide, false);

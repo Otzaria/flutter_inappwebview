@@ -36,10 +36,20 @@ class ClipboardWriteJS {
           e.stopImmediatePropagation();
           done = true;
         }
+        // With a bare caret in a field WebKit allows the command only if the
+        // page claims beforecopy. The user-action rule is checked before that.
+        function onBeforeCopy(e) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+        }
+        window.addEventListener('beforecopy', onBeforeCopy, true);
         window.addEventListener('copy', onCopy, true);
         var ok = false;
         try { ok = doc.execCommand('copy'); }
-        finally { window.removeEventListener('copy', onCopy, true); }
+        finally {
+          window.removeEventListener('beforecopy', onBeforeCopy, true);
+          window.removeEventListener('copy', onCopy, true);
+        }
         if (ok && done) resolve();
         else reject(new DOMException('Write permission denied', 'NotAllowedError'));
       });
