@@ -23,7 +23,7 @@ namespace flutter_inappwebview_plugin
       const std::optional<int64_t>& statusCode,
       const std::optional<std::string>& reasonPhrase,
       const std::optional<std::map<std::string, std::string>>& headers,
-      const std::optional<std::vector<uint8_t>>& data);
+      std::optional<std::vector<uint8_t>> data);
     WebResourceResponse(const flutter::EncodableMap& map);
     ~WebResourceResponse() = default;
 

@@ -45,6 +45,16 @@ namespace flutter_inappwebview_plugin
       return true;
     }
 
+    void fail(const std::string& error_code, const std::string& error_message, const flutter::EncodableValue* error_details)
+    {
+      if (error) {
+        error(error_code, error_message, error_details);
+      }
+      else if (defaultBehaviour) {
+        defaultBehaviour(std::nullopt);
+      }
+    }
+
     BaseCallbackResult<T>() :
       MethodResultFunctions(
         [this](const flutter::EncodableValue* val)
@@ -52,7 +62,25 @@ namespace flutter_inappwebview_plugin
           if (isOwnerGone()) {
             return;
           }
-          std::optional<T> result = decodeResult ? decodeResult(val) : std::nullopt;
+          auto decoded = true;
+          // Initialized rather than assigned: T can be const.
+          std::optional<T> result = [&]() -> std::optional<T>
+            {
+              try {
+                if (decodeResult) {
+                  return decodeResult(val);
+                }
+              }
+              catch (...) {
+                // Not std::bad_alloc: see MemorySafeMethodCodec.
+                decoded = false;
+              }
+              return std::nullopt;
+            }();
+          if (!decoded) {
+            fail("reply_not_decoded", "The reply could not be decoded", nullptr);
+            return;
+          }
           if constexpr (std::is_pointer_v<T>) {
             // Dart's null reply arrives as a null pointer, which is not a value.
             if (result.has_value() && result.value() == nullptr) {
@@ -75,9 +103,7 @@ namespace flutter_inappwebview_plugin
           if (isOwnerGone()) {
             return;
           }
-          if (error) {
-            error(error_code, error_message, error_details);
-          }
+          fail(error_code, error_message, error_details);
         },
         [this]()
         {

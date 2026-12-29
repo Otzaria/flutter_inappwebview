@@ -12,7 +12,7 @@ from test_hidden_texture_trim import definition
 
 CASES = ['utf8', 'no-encoding', 'existing-charset', 'explicit-type', 'gzip',
          'binary', 'empty', 'missing-type', 'invalid-encoding',
-         'quoted-encoding', 'quoted-parameter', 'charset-after-quote', 'creation-failure']
+         'quoted-encoding', 'quoted-parameter', 'charset-after-quote', 'creation-failure', 'stream-failure']
 
 
 def main():

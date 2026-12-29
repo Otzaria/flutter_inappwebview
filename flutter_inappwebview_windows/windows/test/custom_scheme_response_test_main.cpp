@@ -101,6 +101,13 @@ void CreationFailure() {
   auto environment = Environment(); environment->fail_create = true;
   Require(!value.toWebView2Response(environment), "failed response creation must return null");
 }
+void StreamFailure() {
+  const CustomSchemeResponse value({'A'}, "text/plain", "utf-8");
+  stream_out_of_memory = true;
+  const auto response = value.toWebView2Response(Environment());
+  stream_out_of_memory = false;
+  Require(!response, "a body that does not fit in memory must not become a successful empty response");
+}
 }
 int main(int argc, char** argv) {
   const std::map<std::string, void (*)()> tests{
@@ -108,7 +115,7 @@ int main(int argc, char** argv) {
     {"explicit-type", ExplicitType}, {"gzip", RealContentCoding}, {"binary", Binary},
     {"empty", Empty}, {"missing-type", MissingType}, {"invalid-encoding", InvalidEncoding},
     {"quoted-encoding", QuotedEncoding}, {"quoted-parameter", QuotedParameter}, {"charset-after-quote", CharsetAfterQuote},
-    {"creation-failure", CreationFailure}};
+    {"creation-failure", CreationFailure}, {"stream-failure", StreamFailure}};
   if (argc != 2 || !tests.count(argv[1])) return 2;
   try {
     tests.at(argv[1])();

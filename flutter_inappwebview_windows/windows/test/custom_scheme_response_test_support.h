@@ -48,7 +48,9 @@ template <class T> class com_ptr {
 };
 }
 struct IStream : SchemeComObject { std::vector<BYTE> bytes; };
+inline bool stream_out_of_memory = false;
 inline IStream* SHCreateMemStream(const BYTE* bytes, UINT size) {
+  if (stream_out_of_memory) return nullptr;
   auto* stream = new IStream;
   stream->bytes.assign(bytes, bytes + size);
   return stream;

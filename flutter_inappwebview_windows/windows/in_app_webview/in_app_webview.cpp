@@ -5049,7 +5049,13 @@ namespace flutter_inappwebview_plugin
           callback->defaultBehaviour = [this, callHandlerID, documentGeneration](const std::optional<const flutter::EncodableValue*> response)
             {
               const std::string* json = response.has_value() ? std::get_if<std::string>(response.value()) : nullptr;
-              settleJavaScriptHandler(callHandlerID, documentGeneration, json ? *json : "null", std::nullopt);
+              try {
+                settleJavaScriptHandler(callHandlerID, documentGeneration, json ? *json : "null", std::nullopt);
+              }
+              catch (...) {
+                // The result does not fit in memory as a message to the page.
+                settleJavaScriptHandler(callHandlerID, documentGeneration, "null", "The result could not be delivered");
+              }
             };
           callback->error = [this, callHandlerID, documentGeneration](const std::string& error_code, const std::string& error_message, const flutter::EncodableValue* error_details)
             {

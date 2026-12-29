@@ -58,7 +58,8 @@ void main() {
       'settleJavaScriptHandler(callHandlerID, documentGeneration'
           .allMatches(onCall)
           .length,
-      3,
+      // An internal handler, a result, a result that does not fit, and an error.
+      4,
     );
   });
 
