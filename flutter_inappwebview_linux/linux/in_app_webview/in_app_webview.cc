@@ -7064,43 +7064,14 @@ void InAppWebView::cutToClipboard() {
 void InAppWebView::pasteFromClipboard() {
   if (webview_ == nullptr) return;
 
-  // Check if JavaScript is disabled - use WebKit's paste command as fallback
-  bool jsEnabled = settings_ ? settings_->javaScriptEnabled : true;
-
-  // Get text from system clipboard
   GtkClipboard* clipboard = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
   gchar* text = gtk_clipboard_wait_for_text(clipboard);
-  
-  if (text != nullptr && strlen(text) > 0) {
-    if (jsEnabled) {
-      // Use JavaScript to insert text
-      std::string escaped;
-      escaped.reserve(strlen(text) * 2);
-      for (const char* p = text; *p; ++p) {
-        switch (*p) {
-          case '\\': escaped += "\\\\"; break;
-          case '"': escaped += "\\\""; break;
-          case '\n': escaped += "\\n"; break;
-          case '\r': escaped += "\\r"; break;
-          case '\t': escaped += "\\t"; break;
-          default: escaped += *p; break;
-        }
-      }
-      g_free(text);
-      
-      // Insert text at current cursor position using execCommand
-      std::string js = "document.execCommand('insertText', false, \"" + escaped + "\")";
-      evaluateJavascript(js, std::nullopt, nullptr);
-    } else {
-      // JavaScript disabled - use WebKit's paste command
-      g_free(text);
-      webkit_web_view_execute_editing_command(webview_, WEBKIT_EDITING_COMMAND_PASTE);
-    }
-  } else {
-    if (text) g_free(text);
-    // If system clipboard is empty, try WebKit's paste (may have its own content)
-    webkit_web_view_execute_editing_command(webview_, WEBKIT_EDITING_COMMAND_PASTE);
+  if (text != nullptr && *text != '\0') {
+    // The editing command acts on the focused frame; a script would run in the
+    // main frame and type into whatever was focused there last.
+    webkit_web_view_execute_editing_command_with_argument(webview_, "InsertText", text);
   }
+  g_free(text);
 }
 
 void InAppWebView::copyTextToClipboard(const std::string& text) {
@@ -7158,43 +7129,14 @@ void InAppWebView::copyTextToClipboard(const std::string& text) {
 void InAppWebView::pasteAsPlainText() {
   if (webview_ == nullptr) return;
 
-  // Check if JavaScript is disabled - use WebKit's paste as plain text command as fallback
-  bool jsEnabled = settings_ ? settings_->javaScriptEnabled : true;
-
-  // Get text from system clipboard
   GtkClipboard* clipboard = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
   gchar* text = gtk_clipboard_wait_for_text(clipboard);
-  
-  if (text != nullptr && strlen(text) > 0) {
-    if (jsEnabled) {
-      // Use JavaScript to insert text (already plain text from gtk_clipboard_wait_for_text)
-      std::string escaped;
-      escaped.reserve(strlen(text) * 2);
-      for (const char* p = text; *p; ++p) {
-        switch (*p) {
-          case '\\': escaped += "\\\\"; break;
-          case '"': escaped += "\\\""; break;
-          case '\n': escaped += "\\n"; break;
-          case '\r': escaped += "\\r"; break;
-          case '\t': escaped += "\\t"; break;
-          default: escaped += *p; break;
-        }
-      }
-      g_free(text);
-      
-      // Insert text at current cursor position using execCommand
-      std::string js = "document.execCommand('insertText', false, \"" + escaped + "\")";
-      evaluateJavascript(js, std::nullopt, nullptr);
-    } else {
-      // JavaScript disabled - use WebKit's paste as plain text command
-      g_free(text);
-      webkit_web_view_execute_editing_command(webview_, WEBKIT_EDITING_COMMAND_PASTE_AS_PLAIN_TEXT);
-    }
-  } else {
-    if (text) g_free(text);
-    // If system clipboard is empty, try WebKit's paste as plain text
-    webkit_web_view_execute_editing_command(webview_, WEBKIT_EDITING_COMMAND_PASTE_AS_PLAIN_TEXT);
+  if (text != nullptr && *text != '\0') {
+    // The editing command acts on the focused frame; a script would run in the
+    // main frame and type into whatever was focused there last.
+    webkit_web_view_execute_editing_command_with_argument(webview_, "InsertText", text);
   }
+  g_free(text);
 }
 
 void InAppWebView::selectAll() {
