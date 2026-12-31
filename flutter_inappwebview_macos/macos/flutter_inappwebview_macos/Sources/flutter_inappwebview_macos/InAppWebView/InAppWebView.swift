@@ -3084,6 +3084,19 @@ if(window.\(JavaScriptBridgeJS.get_JAVASCRIPT_BRIDGE_NAME())[\(_callHandlerID)] 
         }
     }
     
+    private let keyEventRouter = HostedKeyEventRouter()
+
+    override public func keyDown(with event: NSEvent) {
+        keyEventRouter.willHandleKeyDown(event)
+        super.keyDown(with: event)
+    }
+
+    override public func performKeyEquivalent(with event: NSEvent) -> Bool {
+        return keyEventRouter.performKeyEquivalent(
+            with: event, isFirstResponder: window?.firstResponder === self
+        ) { super.performKeyEquivalent(with: $0) }
+    }
+
     public func getCertificate() -> SslCertificate? {
         guard let scheme = url?.scheme,
               scheme == "https",

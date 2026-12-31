@@ -1,0 +1,36 @@
+name: macOS key event routing
+
+on:
+  pull_request:
+    paths:
+      - 'flutter_inappwebview_macos/**'
+      - 'tool/swift_source.py'
+      - 'tool/test_key_event_routing_native.py'
+      - 'tool/key_event_routing_probe/**'
+      - '.github/workflows/key-event-routing.yaml'
+  push:
+    paths:
+      - 'flutter_inappwebview_macos/**'
+      - 'tool/swift_source.py'
+      - 'tool/test_key_event_routing_native.py'
+      - 'tool/key_event_routing_probe/**'
+      - '.github/workflows/key-event-routing.yaml'
+
+permissions:
+  contents: read
+
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tool/test_key_event_routing_native.py --source-checks-only
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Drive a real WKWebView with native key events
+        run: python3 tool/test_key_event_routing_native.py

@@ -1,5 +1,8 @@
 ## Unreleased
 
+- Fix an endless key loop in a web view hosted by Flutter: a key the page did not use went to the host, came back and reached the page again, for every unused letter, space or shortcut.
+- Run cut, copy, paste, paste and match style, select all, undo and redo from the keyboard when the page does not use the key, also when the app menu has no standard Edit items (Flutter's `PlatformMenuBar`).
+
 - Keep page and host gesture ownership exclusive: only hand over an unused first motion before more motion reaches WebKit, stop sending host-owned motion/momentum to the page, and still deliver end/cancel to clear WebKit state. Delayed/coalesced reports conservatively keep the page.
 
 - Hand horizontal trackpad swipes that the page did not use (no scrolling, rubber-banding or `preventDefault()`) to the Flutter host, so Flutter gestures such as swiping between tabs work over a web view. Hosted web views no longer rubber-band sideways.
