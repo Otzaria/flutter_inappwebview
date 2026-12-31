@@ -14,7 +14,8 @@ test = Path(__file__).resolve().parent
 backend = test.parent / "wpe_clipboard/wpe_clipboard.cc"
 resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 flags = shlex.split(subprocess.check_output(
-    ["pkg-config", "--cflags", "--libs", "wpe-webkit-2.0", "wpe-1.0"], text=True, timeout=10))
+    ["pkg-config", "--cflags", "--libs", "wpe-webkit-2.0", "wpe-1.0", "gtk+-3.0"],
+    text=True, timeout=10))
 with tempfile.TemporaryDirectory(prefix="wpe-pasteboard-loader-") as directory:
     build = Path(directory)
     source = build / "probe.cc"
