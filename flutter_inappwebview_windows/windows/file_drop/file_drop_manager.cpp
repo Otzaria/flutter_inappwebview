@@ -8,7 +8,7 @@
 namespace flutter_inappwebview_plugin
 {
   FileDropManager::FileDropManager(const FlutterInappwebviewWindowsPlugin* plugin)
-    : plugin(plugin), ChannelDelegate(plugin->registrar->messenger(), FileDropManager::METHOD_CHANNEL_NAME_PREFIX)
+    : plugin(plugin), ChannelDelegate(plugin->messenger.get(), FileDropManager::METHOD_CHANNEL_NAME_PREFIX)
   {}
 
   HWND FileDropManager::flutterViewHwnd(const std::optional<int64_t>& viewId) const

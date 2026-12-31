@@ -9,6 +9,7 @@
 - Treat custom-scheme contentEncoding as a charset in a derived Content-Type, preserve explicit MIME/header values and real HTTP content codings, and reject control-byte injection in fallback encodings.
 - Filter console levels before payload formatting and Flutter IPC, batch native delivery, and update console listener gates across rebuilds and keep-alive reuse. Inline publishers stay disabled until a live Dart controller attaches, including delayed keep-alive creation.
 - Keep creation parameters immutable while the retained widget delegate reads the latest widget key during rebuilds.
+- Do not touch the Flutter messenger after the engine detached it: destroying the view controller with a live WebView (WM_DESTROY) no longer crashes in FlutterDesktopMessengerSetCallback while the WebView unregisters its channels.
 
 ## 0.7.0-beta.3
 
