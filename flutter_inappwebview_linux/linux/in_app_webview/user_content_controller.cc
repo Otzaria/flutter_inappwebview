@@ -16,42 +16,67 @@ namespace flutter_inappwebview_plugin {
 
 using json = nlohmann::json;
 
-UserContentController::UserContentController(WebKitWebView* webview) : webview_(webview) {
-  if (webview_ != nullptr) {
-    content_manager_ = webkit_web_view_get_user_content_manager(webview_);
+namespace {
+
+using HandlerOwners = std::map<std::string, size_t>;
+using RegisterHandler = gboolean (*)(WebKitUserContentManager*, const char*, const char*);
+
+HandlerOwners& handlerOwners(WebKitUserContentManager* manager, const char* key) {
+  auto* owners = static_cast<HandlerOwners*>(g_object_get_data(G_OBJECT(manager), key));
+  if (!owners) {
+    owners = new HandlerOwners;
+    g_object_set_data_full(G_OBJECT(manager), key, owners,
+                           [](gpointer data) { delete static_cast<HandlerOwners*>(data); });
+  }
+  return *owners;
+}
+
+constexpr char kHandlerOwners[] = "flutter-inappwebview-script-handler-owners";
+constexpr char kReplyHandlerOwners[] = "flutter-inappwebview-reply-handler-owners";
+
+bool acquireHandler(WebKitUserContentManager* manager, const char* key,
+                    const std::string& name, RegisterHandler registerHandler) {
+  auto& owners = handlerOwners(manager, key);
+  auto [entry, inserted] = owners.try_emplace(name, 0);
+  if (inserted && !registerHandler(manager, name.c_str(), nullptr)) {
+    owners.erase(entry);
+    return false;
+  }
+  ++entry->second;
+  return true;
+}
+
+void releaseHandlers(WebKitUserContentManager* manager, const char* key,
+                     const std::vector<std::string>& names) {
+  if (names.empty()) return;
+  auto& owners = handlerOwners(manager, key);
+  for (const auto& name : names) {
+    auto entry = owners.find(name);
+    if (entry != owners.end() && --entry->second == 0) {
+      webkit_user_content_manager_unregister_script_message_handler(manager, name.c_str(),
+                                                                    nullptr);
+      owners.erase(entry);
+    }
+  }
+}
+
+}  // namespace
+
+UserContentController::UserContentController(WebKitWebView* webview) {
+  if (webview != nullptr) {
+    content_manager_ = webkit_web_view_get_user_content_manager(webview);
+    g_object_ref(content_manager_);
   }
 }
 
 UserContentController::~UserContentController() {
-  // Check if webview is still valid - the content manager becomes invalid
-  // when the webview is destroyed
-  bool manager_valid = content_manager_ != nullptr && webview_ != nullptr &&
-                       WEBKIT_IS_WEB_VIEW(webview_) &&
-                       WEBKIT_IS_USER_CONTENT_MANAGER(content_manager_);
-
-  // Unregister all message handlers
-  if (manager_valid) {
-    for (const auto& name : registered_message_handlers_) {
-      webkit_user_content_manager_unregister_script_message_handler(content_manager_, name.c_str(),
-                                                                    nullptr);
-    }
-    for (const auto& name : registered_message_handlers_with_reply_) {
-      webkit_user_content_manager_unregister_script_message_handler(content_manager_, name.c_str(),
-                                                                    nullptr);
-    }
-  }
-  registered_message_handlers_.clear();
-  registered_message_handlers_with_reply_.clear();
-  script_message_with_reply_handlers_.clear();
-
-  // Clear all scripts when destroyed
-  if (manager_valid) {
-    webkit_user_content_manager_remove_all_scripts(content_manager_);
-  }
-
-  document_start_scripts_.clear();
-  document_end_scripts_.clear();
-  plugin_scripts_.clear();
+  if (!content_manager_) return;
+  g_signal_handlers_disconnect_by_data(content_manager_, this);
+  releaseHandlers(content_manager_, kHandlerOwners, registered_message_handlers_);
+  releaseHandlers(content_manager_, kReplyHandlerOwners, registered_message_handlers_with_reply_);
+  removeScripts(installed_user_scripts_);
+  removeScripts(installed_plugin_scripts_);
+  g_object_unref(content_manager_);
 }
 
 void UserContentController::addUserScript(std::shared_ptr<UserScript> userScript) {
@@ -66,12 +91,7 @@ void UserContentController::addUserScript(std::shared_ptr<UserScript> userScript
     document_end_scripts_.push_back(userScript);
   }
 
-  // Create and add WebKit user script
-  WebKitUserScript* wkScript = createWebKitUserScript(userScript);
-  if (wkScript != nullptr) {
-    webkit_user_content_manager_add_script(content_manager_, wkScript);
-    webkit_user_script_unref(wkScript);
-  }
+  addScript(createWebKitUserScript(userScript), installed_user_scripts_);
 }
 
 void UserContentController::removeUserScriptAt(size_t index,
@@ -105,32 +125,7 @@ void UserContentController::removeAllUserScripts() {
   document_start_scripts_.clear();
   document_end_scripts_.clear();
 
-  if (content_manager_ != nullptr) {
-    // Remove all scripts from WebKit (this also removes plugin scripts)
-    webkit_user_content_manager_remove_all_scripts(content_manager_);
-
-    // Re-add plugin scripts (they should persist)
-    for (const auto& pluginScript : plugin_scripts_) {
-      WebKitUserScriptInjectionTime webkitTime =
-          pluginScript->injectionTime == UserScriptInjectionTime::atDocumentStart
-              ? WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START
-              : WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END;
-
-      WebKitUserContentInjectedFrames frames = pluginScript->forMainFrameOnly
-                                                   ? WEBKIT_USER_CONTENT_INJECT_TOP_FRAME
-                                                   : WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES;
-
-      WebKitUserScript* wkScript =
-          webkit_user_script_new(pluginScript->source.c_str(), frames, webkitTime,
-                                 nullptr,  // allow_list
-                                 nullptr   // block_list
-          );
-      if (wkScript != nullptr) {
-        webkit_user_content_manager_add_script(content_manager_, wkScript);
-        webkit_user_script_unref(wkScript);
-      }
-    }
-  }
+  removeScripts(installed_user_scripts_);
 }
 
 const std::vector<std::shared_ptr<UserScript>>& UserContentController::getUserScripts(
@@ -157,21 +152,14 @@ void UserContentController::registerScriptMessageHandler(const std::string& name
     }
   }
 
-  // Build the signal name: "script-message-received::<name>"
-  std::string signalName = "script-message-received::" + name;
-
-  // Connect the signal
-  g_signal_connect(content_manager_, signalName.c_str(), G_CALLBACK(onScriptMessageReceived), this);
-
-  // Register the handler with WebKit (WPE API since 2.40)
-  gboolean success = webkit_user_content_manager_register_script_message_handler(
-      content_manager_, name.c_str(), nullptr);
-
-  if (!success) {
+  if (!acquireHandler(content_manager_, kHandlerOwners, name,
+                      webkit_user_content_manager_register_script_message_handler)) {
     errorLog("UserContentController: Failed to register message handler " + name);
     return;
   }
 
+  const std::string signalName = "script-message-received::" + name;
+  g_signal_connect(content_manager_, signalName.c_str(), G_CALLBACK(onScriptMessageReceived), this);
   registered_message_handlers_.push_back(name);
 }
 
@@ -192,22 +180,14 @@ void UserContentController::registerScriptMessageHandlerWithReply(const std::str
     }
   }
 
-  // Build the signal name: "script-message-with-reply-received::<name>"
-  std::string signalName = "script-message-with-reply-received::" + name;
-
-  // Connect the signal
-  g_signal_connect(content_manager_, signalName.c_str(),
-                   G_CALLBACK(onScriptMessageWithReplyReceived), this);
-
-  // Register the handler with WebKit's with_reply API (WPE API since 2.40)
-  gboolean success = webkit_user_content_manager_register_script_message_handler_with_reply(
-      content_manager_, name.c_str(), nullptr);
-
-  if (!success) {
-    errorLog("UserContentController: Failed to register message handler with reply: " + name);
+  if (!acquireHandler(content_manager_, kReplyHandlerOwners, name,
+                      webkit_user_content_manager_register_script_message_handler_with_reply)) {
+    errorLog("UserContentController: Failed to register message handler " + name);
     return;
   }
 
+  const std::string signalName = "script-message-with-reply-received::" + name;
+  g_signal_connect(content_manager_, signalName.c_str(), G_CALLBACK(onScriptMessageWithReplyReceived), this);
   registered_message_handlers_with_reply_.push_back(name);
 }
 
@@ -231,14 +211,7 @@ void UserContentController::addPluginScript(std::unique_ptr<PluginScript> plugin
       nullptr  // contentWorld
   );
 
-  // Add the script
-  WebKitUserScript* wkScript = createWebKitUserScript(userScript);
-  if (wkScript != nullptr) {
-    webkit_user_content_manager_add_script(content_manager_, wkScript);
-    webkit_user_script_unref(wkScript);
-  }
-
-  plugin_scripts_.push_back(std::move(pluginScript));
+  addScript(createWebKitUserScript(userScript), installed_plugin_scripts_);
 }
 
 void UserContentController::onScriptMessageReceived(WebKitUserContentManager* manager,
@@ -321,50 +294,28 @@ WebKitUserScript* UserContentController::createWebKitUserScript(
   );
 }
 
+void UserContentController::addScript(WebKitUserScript* script,
+                                      std::vector<WebKitUserScript*>& installed) {
+  if (!script) return;
+  installed.push_back(script);
+  webkit_user_content_manager_add_script(content_manager_, script);
+}
+
+void UserContentController::removeScripts(std::vector<WebKitUserScript*>& installed) {
+  for (auto* script : installed) {
+    webkit_user_content_manager_remove_script(content_manager_, script);
+    webkit_user_script_unref(script);
+  }
+  installed.clear();
+}
+
 void UserContentController::rebuildScripts() {
-  if (content_manager_ == nullptr) {
-    return;
-  }
-
-  // Remove all scripts
-  webkit_user_content_manager_remove_all_scripts(content_manager_);
-
-  // Re-add plugin scripts first (they take priority)
-  for (const auto& pluginScript : plugin_scripts_) {
-    WebKitUserScriptInjectionTime webkitTime =
-        pluginScript->injectionTime == UserScriptInjectionTime::atDocumentStart
-            ? WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START
-            : WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END;
-
-    WebKitUserContentInjectedFrames frames = pluginScript->forMainFrameOnly
-                                                 ? WEBKIT_USER_CONTENT_INJECT_TOP_FRAME
-                                                 : WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES;
-
-    WebKitUserScript* wkScript =
-        webkit_user_script_new(pluginScript->source.c_str(), frames, webkitTime,
-                               nullptr,  // allow_list
-                               nullptr   // block_list
-        );
-    if (wkScript != nullptr) {
-      webkit_user_content_manager_add_script(content_manager_, wkScript);
-      webkit_user_script_unref(wkScript);
-    }
-  }
-
-  // Re-add user scripts
+  removeScripts(installed_user_scripts_);
   for (const auto& script : document_start_scripts_) {
-    WebKitUserScript* wkScript = createWebKitUserScript(script);
-    if (wkScript != nullptr) {
-      webkit_user_content_manager_add_script(content_manager_, wkScript);
-      webkit_user_script_unref(wkScript);
-    }
+    addScript(createWebKitUserScript(script), installed_user_scripts_);
   }
   for (const auto& script : document_end_scripts_) {
-    WebKitUserScript* wkScript = createWebKitUserScript(script);
-    if (wkScript != nullptr) {
-      webkit_user_content_manager_add_script(content_manager_, wkScript);
-      webkit_user_script_unref(wkScript);
-    }
+    addScript(createWebKitUserScript(script), installed_user_scripts_);
   }
 }
 
