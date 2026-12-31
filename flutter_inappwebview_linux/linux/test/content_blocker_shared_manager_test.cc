@@ -29,7 +29,11 @@ size_t fl_value_get_length(FlValue* value) { return value->rules.size(); }
 struct WebKitUserContentFilter { std::string identifier; };
 // WebKit keeps one filter per identifier: adding it again replaces it, and removing it once
 // removes it, however many views added it.
-struct WebKitUserContentManager { std::set<std::string> filters; };
+struct WebKitUserContentManager {
+  std::set<std::string> filters;
+  size_t add_calls = 0;
+  size_t refs = 1;
+};
 struct WebKitUserContentFilterStore : GObject {};
 
 #define WEBKIT_IS_USER_CONTENT_MANAGER(manager) ((manager) != nullptr)
@@ -43,6 +47,8 @@ static std::string loaded_identifier;
 
 const char* g_get_user_cache_dir() { return nullptr; }
 void g_object_unref(void*) {}
+void g_object_ref(WebKitUserContentManager* manager) { ++manager->refs; }
+void g_object_unref(WebKitUserContentManager* manager) { --manager->refs; }
 void g_error_free(GError*) {}
 void g_strfreev(gchar**) {}
 GBytes* g_bytes_new(const void*, size_t) { return nullptr; }
@@ -84,6 +90,7 @@ WebKitUserContentFilter* webkit_user_content_filter_store_save_finish(
 void webkit_user_content_filter_unref(WebKitUserContentFilter* filter) { delete filter; }
 void webkit_user_content_manager_add_filter(WebKitUserContentManager* manager,
                                             WebKitUserContentFilter* filter) {
+  ++manager->add_calls;
   manager->filters.insert(filter->identifier);
 }
 void webkit_user_content_manager_remove_filter_by_id(WebKitUserContentManager* manager,
@@ -161,8 +168,12 @@ int main() {
     check(manager.filters == Filters{a}, "closing a popup removes only its own rules");
     {
       ContentBlockerHandler popup(&manager);
+      const auto add_calls = manager.add_calls;
       apply(popup, "a");
+      check(manager.add_calls == add_calls, "a shared filter is installed only once");
+      check(manager.refs == 3, "both handlers retain their shared manager");
     }
+    check(manager.refs == 2, "the popup releases its manager");
     check(manager.filters == Filters{a}, "closing a popup with the same rules keeps the opener's");
     {
       ContentBlockerHandler popup(&manager);
