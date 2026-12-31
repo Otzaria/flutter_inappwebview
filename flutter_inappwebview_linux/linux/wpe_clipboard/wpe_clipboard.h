@@ -3,8 +3,11 @@
 
 namespace flutter_inappwebview_plugin {
 
-// Install before WPEPlatform creates its first WebKit view.
+// WPE 2.48 still asks libwpe for a pasteboard when using WPEPlatform.
+// Install before creating the first WebKit view.
 void InstallWpeClipboard();
+bool UsesPluginWpeClipboard();
+bool UsesSystemWpeClipboard();
 
 }  // namespace flutter_inappwebview_plugin
 

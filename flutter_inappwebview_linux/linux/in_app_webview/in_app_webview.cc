@@ -69,6 +69,7 @@
 #include "../types/web_resource_error.h"
 #include "../types/web_resource_request.h"
 #include "../types/web_view_transport.h"
+#include "../wpe_clipboard/wpe_clipboard.h"
 #include "../credential_database.h"
 #include "../flutter_inappwebview_linux_plugin_private.h"
 #include "../plugin_instance.h"
@@ -7037,11 +7038,13 @@ void InAppWebView::saveWebArchive(const std::string& filePath, bool autoname,
 void InAppWebView::copyToClipboard() {
   if (webview_ == nullptr) return;
 
-  getSelectedText([this](const std::optional<std::string>& text) {
-    if (text.has_value() && !text->empty()) {
-      copyTextToClipboard(*text);
-    }
-  });
+  if (!UsesSystemWpeClipboard()) {
+    getSelectedText([this](const std::optional<std::string>& text) {
+      if (text.has_value() && !text->empty()) {
+        copyTextToClipboard(*text);
+      }
+    });
+  }
 
   // Also execute WebKit's copy command for internal state
   webkit_web_view_execute_editing_command(webview_, WEBKIT_EDITING_COMMAND_COPY);
@@ -7050,11 +7053,13 @@ void InAppWebView::copyToClipboard() {
 void InAppWebView::cutToClipboard() {
   if (webview_ == nullptr) return;
 
-  getSelectedText([this](const std::optional<std::string>& text) {
-    if (text.has_value() && !text->empty()) {
-      copyTextToClipboard(*text);
-    }
-  });
+  if (!UsesSystemWpeClipboard()) {
+    getSelectedText([this](const std::optional<std::string>& text) {
+      if (text.has_value() && !text->empty()) {
+        copyTextToClipboard(*text);
+      }
+    });
+  }
 
   // Execute WebKit's cut command to remove the selection
   webkit_web_view_execute_editing_command(webview_, WEBKIT_EDITING_COMMAND_CUT);
@@ -7062,6 +7067,13 @@ void InAppWebView::cutToClipboard() {
 
 void InAppWebView::pasteFromClipboard() {
   if (webview_ == nullptr) return;
+
+  if (UsesSystemWpeClipboard()) {
+    // This backend exposes text. WPE handles the paste in the focused frame
+    // with its normal editing events and without a second asynchronous edit.
+    webkit_web_view_execute_editing_command(webview_, WEBKIT_EDITING_COMMAND_PASTE_AS_PLAIN_TEXT);
+    return;
+  }
 
   // Check if JavaScript is disabled - use WebKit's paste command as fallback
   bool jsEnabled = settings_ ? settings_->javaScriptEnabled : true;
@@ -7110,6 +7122,8 @@ void InAppWebView::copyTextToClipboard(const std::string& text) {
   gtk_clipboard_set_text(clipboard, text.c_str(), -1);
   gtk_clipboard_store(clipboard);
 
+  if (UsesPluginWpeClipboard()) return;
+
   // 2. Copy to WebView's internal clipboard using the Clipboard API
   // This ensures the text is available for paste within the webview
   if (webview_ != nullptr) {
@@ -7156,6 +7170,11 @@ void InAppWebView::copyTextToClipboard(const std::string& text) {
 
 void InAppWebView::pasteAsPlainText() {
   if (webview_ == nullptr) return;
+
+  if (UsesSystemWpeClipboard()) {
+    webkit_web_view_execute_editing_command(webview_, WEBKIT_EDITING_COMMAND_PASTE_AS_PLAIN_TEXT);
+    return;
+  }
 
   // Check if JavaScript is disabled - use WebKit's paste as plain text command as fallback
   bool jsEnabled = settings_ ? settings_->javaScriptEnabled : true;
