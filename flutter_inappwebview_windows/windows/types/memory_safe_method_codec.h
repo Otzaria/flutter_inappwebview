@@ -11,6 +11,10 @@
 
 namespace flutter_inappwebview_plugin
 {
+  // These strings are created before a reply fails, when memory is available.
+  inline const std::string kReplyNotDecodedCode = "reply_not_decoded";
+  inline const std::string kReplyNotDecodedMessage = "The reply could not be decoded";
+
   // Reads the types that own memory straight into the returned value.
   // The standard serializer copies them through EncodableValue's converting
   // constructor, which is noexcept: there, std::bad_alloc cannot be caught.
@@ -143,7 +147,7 @@ namespace flutter_inappwebview_plugin
         if (forwarding.forwarded) {
           throw;
         }
-        result->Error("reply_not_decoded", "The reply could not be decoded");
+        result->Error(kReplyNotDecodedCode, kReplyNotDecodedMessage);
         return true;
       }
     }

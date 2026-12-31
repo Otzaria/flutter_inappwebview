@@ -192,6 +192,35 @@ namespace flutter_inappwebview_plugin
     EXPECT_EQ(completions, 1);
   }
 
+  TEST(MemorySafeMethodCodec, PreservesOrdinaryErrorsWithoutAnErrorHandler)
+  {
+    FakeMessenger messenger;
+    flutter::MethodChannel<EncodableValue> channel(&messenger, "test", &MemorySafeMethodCodec::GetInstance());
+    int defaults = 0;
+    auto callback = std::make_unique<BaseCallbackResult<const EncodableValue*>>();
+    callback->defaultBehaviour = [&defaults](auto) { ++defaults; };
+    channel.InvokeMethod("load", nullptr, std::move(callback));
+    // Even a matching error code from Dart is a normal remote error.
+    const auto reply = flutter::StandardMethodCodec::GetInstance().EncodeErrorEnvelope(
+      kReplyNotDecodedCode, "An unrelated error", nullptr);
+    messenger.lastReply(reply->data(), reply->size());
+    EXPECT_EQ(defaults, 0);
+  }
+
+  TEST(MemorySafeMethodCodec, CleansUpDecodeFailureWithoutAnErrorHandler)
+  {
+    FakeMessenger messenger;
+    flutter::MethodChannel<EncodableValue> channel(&messenger, "test", &MemorySafeMethodCodec::GetInstance());
+    int defaults = 0;
+    auto callback = std::make_unique<BaseCallbackResult<const EncodableValue*>>();
+    callback->defaultBehaviour = [&defaults](auto) { ++defaults; };
+    channel.InvokeMethod("load", nullptr, std::move(callback));
+    const auto reply = LargeReply();
+    const FailLargeAllocationAfter failure(0);
+    messenger.lastReply(reply->data(), reply->size());
+    EXPECT_EQ(defaults, 1);
+  }
+
   TEST(MemorySafeMethodCodec, AnswersCallThatDoesNotFitInMemory)
   {
     FakeMessenger messenger;

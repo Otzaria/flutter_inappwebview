@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "../utils/log.h"
+#include "memory_safe_method_codec.h"
 
 namespace flutter_inappwebview_plugin
 {
@@ -45,10 +46,10 @@ namespace flutter_inappwebview_plugin
       return true;
     }
 
-    void fail(const std::string& error_code, const std::string& error_message, const flutter::EncodableValue* error_details)
+    void failToDecode()
     {
       if (error) {
-        error(error_code, error_message, error_details);
+        error(kReplyNotDecodedCode, kReplyNotDecodedMessage, nullptr);
       }
       else if (defaultBehaviour) {
         defaultBehaviour(std::nullopt);
@@ -78,7 +79,7 @@ namespace flutter_inappwebview_plugin
               return std::nullopt;
             }();
           if (!decoded) {
-            fail("reply_not_decoded", "The reply could not be decoded", nullptr);
+            failToDecode();
             return;
           }
           if constexpr (std::is_pointer_v<T>) {
@@ -103,7 +104,14 @@ namespace flutter_inappwebview_plugin
           if (isOwnerGone()) {
             return;
           }
-          fail(error_code, error_message, error_details);
+          // The codec passes the local error by reference. A code with the same
+          // text received from Dart still uses ordinary error handling.
+          if (&error_code == &kReplyNotDecodedCode) {
+            failToDecode();
+          }
+          else if (error) {
+            error(error_code, error_message, error_details);
+          }
         },
         [this]()
         {

@@ -25,6 +25,8 @@ class PendingScriptRequests {
   bool contains(uint64_t id) const { return pending_.find(id) != pending_.end(); }
   size_t count() const { return pending_.size(); }
 
+  void discard(uint64_t id) { pending_.erase(id); }
+
   bool complete(uint64_t id, std::string result) {
     auto it = pending_.find(id);
     if (it == pending_.end()) return false;
