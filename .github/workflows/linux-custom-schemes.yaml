@@ -66,7 +66,7 @@ jobs:
           apt-get install -y ca-certificates curl git python3 zstd build-essential clang \
             pkg-config cmake ninja-build libblkid1 libcurl4-openssl-dev libglib2.0-dev \
             libgtk-3-dev liblzma5 liblzma-dev libsecret-1-dev libsoup-3.0-dev \
-            libwebkit2gtk-4.1-dev libxkbcommon-dev binutils dbus \
+            libwebkit2gtk-4.1-dev libxkbcommon-dev nlohmann-json3-dev binutils dbus \
             libgl1-mesa-dri libegl1 libglx-mesa0 util-linux passwd
           useradd --create-home --uid 1001 scheme-probe
           install -d -m 755 -o scheme-probe -g scheme-probe "$RUNNER_TEMP/custom-scheme-evidence"
