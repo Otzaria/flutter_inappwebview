@@ -112,13 +112,26 @@ void webkit_user_content_manager_remove_all_scripts(WebKitUserContentManager* ma
   ++manager->rebuilds;
   manager->scripts.clear();
 }
+void webkit_user_content_manager_remove_script(WebKitUserContentManager* manager,
+                                              WebKitUserScript* script) {
+  ++manager->rebuilds;
+  auto entry = std::find(manager->scripts.begin(), manager->scripts.end(), script->source);
+  if (entry != manager->scripts.end()) manager->scripts.erase(entry);
+}
 struct UserContentController {
   WebKitUserContentManager* content_manager_;
   std::vector<std::unique_ptr<PluginScript>> plugin_scripts_;
+  std::vector<WebKitUserScript*> installed_user_scripts_, installed_plugin_scripts_;
   std::vector<std::shared_ptr<UserScript>> document_start_scripts_, document_end_scripts_;
   explicit UserContentController(WebKitUserContentManager* manager) : content_manager_(manager) {}
+  ~UserContentController() {
+    for (auto* script : installed_user_scripts_) webkit_user_script_unref(script);
+    for (auto* script : installed_plugin_scripts_) webkit_user_script_unref(script);
+  }
   void registerScriptMessageHandlerWithReply(const std::string&) {}
   WebKitUserScript* createWebKitUserScript(const std::shared_ptr<UserScript>&) const;
+  void addScript(WebKitUserScript*, std::vector<WebKitUserScript*>&);
+  void removeScripts(std::vector<WebKitUserScript*>&);
   void rebuildScripts();
   void addPluginScript(std::unique_ptr<PluginScript>);
   void replacePluginScript(std::unique_ptr<PluginScript>);
@@ -210,6 +223,9 @@ for signature in ['WebKitUserScript* UserContentController::createWebKitUserScri
     code += method(UCC, signature)
 if 'void UserContentController::replacePluginScript(' in source(UCC):
     code += method(UCC, 'void UserContentController::replacePluginScript(')
+if 'void UserContentController::addScript(' in source(UCC):
+    code += method(UCC, 'void UserContentController::addScript(')
+    code += method(UCC, 'void UserContentController::removeScripts(')
 for signature in ['bool InAppWebView::acceptsConsoleMessage(',
                   'void InAppWebView::setConsoleMessageListener(',
                   'void InAppWebView::updateConsoleMessagePolicy()',

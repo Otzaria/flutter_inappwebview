@@ -94,6 +94,10 @@ jobs:
           runuser -u scheme-probe -- dbus-run-session -- \
             python3 "$GITHUB_WORKSPACE/flutter_inappwebview_linux/linux/test/run_custom_scheme_webkit_test.py" \
               --output "$RUNNER_TEMP/custom-scheme-evidence/run"
+      - name: Test user scripts and reply handlers in related views
+        run: |
+          runuser -u scheme-probe -- dbus-run-session -- \
+            python3 "$GITHUB_WORKSPACE/flutter_inappwebview_linux/linux/test/run_user_content_controller_webkit_test.py"
       - name: Keep real runtime evidence
         if: always()
         uses: actions/upload-artifact@v4

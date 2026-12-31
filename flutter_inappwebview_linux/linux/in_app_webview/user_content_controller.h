@@ -59,12 +59,12 @@ class UserContentController {
       UserScriptInjectionTime injectionTime) const;
 
  private:
-  WebKitWebView* webview_ = nullptr;
   WebKitUserContentManager* content_manager_ = nullptr;
 
   std::vector<std::shared_ptr<UserScript>> document_start_scripts_;
   std::vector<std::shared_ptr<UserScript>> document_end_scripts_;
-  std::vector<std::unique_ptr<PluginScript>> plugin_scripts_;
+  std::vector<WebKitUserScript*> installed_user_scripts_;
+  std::vector<WebKitUserScript*> installed_plugin_scripts_;
   std::vector<std::string> registered_message_handlers_;
   std::vector<std::string> registered_message_handlers_with_reply_;
 
@@ -74,7 +74,10 @@ class UserContentController {
   // Helper to convert UserScript to WebKitUserScript
   WebKitUserScript* createWebKitUserScript(const std::shared_ptr<UserScript>& userScript) const;
 
-  // Rebuild all scripts (called after add/remove)
+  void addScript(WebKitUserScript* script, std::vector<WebKitUserScript*>& installed);
+  void removeScripts(std::vector<WebKitUserScript*>& installed);
+
+  // Refresh this controller’s user scripts. Leave plugin scripts in place.
   void rebuildScripts();
 
   // Static callback for script message received signal
