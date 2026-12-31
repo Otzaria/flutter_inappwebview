@@ -71,9 +71,11 @@ struct FakeWebView {
   };
   std::vector<Call> calls;
   HRESULT nextCallResult = S_OK;
+  bool throwOnNextCall = false;
 
   HRESULT CallDevToolsProtocolMethod(LPCWSTR method, LPCWSTR parameters,
                                     std::shared_ptr<Handler> handler) {
+    if (std::exchange(throwOnNextCall, false)) throw std::bad_alloc();
     const auto result = std::exchange(nextCallResult, S_OK);
     calls.push_back({wide_to_utf8(method), nlohmann::json::parse(wide_to_utf8(parameters)),
                      result >= 0 ? std::move(handler) : nullptr});
@@ -206,6 +208,24 @@ void isolatedSuccess() {
     view.webView->reply(2, S_OK, LR"({"result":{"value":42}})");
     requireSuccess(results, async);
   }
+}
+
+void unscheduledEvaluation() {
+  Results results;
+  InAppWebView view;
+  view.webView->throwOnNextCall = true;
+  bool threw = false;
+  try {
+    runRequest(view, false, ContentWorld::page(), results);
+  } catch (const std::bad_alloc&) {
+    threw = true;
+  }
+  require(threw, "the caller must be able to handle the scheduling failure");
+  require(view.pendingScripts_->count() == 0 && results.empty(),
+          "scheduling failure must discard the request without a reply");
+  runRequest(view, false, ContentWorld::page(), results);
+  view.webView->reply(0, S_OK, LR"({"result":{"value":42}})");
+  requireSuccess(results, false);
 }
 
 void creationFailure() {
@@ -344,7 +364,7 @@ int main(int argc, char** argv) {
     {"page-success", pageSuccess}, {"isolated-success", isolatedSuccess},
     {"creation-failure", creationFailure}, {"cancellation", cancellation},
     {"disposal", disposal}, {"peer-isolation", peerIsolation},
-    {"context-recreation", contextRecreation}
+    {"context-recreation", contextRecreation}, {"unscheduled-evaluation", unscheduledEvaluation}
   };
   try {
     for (const auto& test : cases) {

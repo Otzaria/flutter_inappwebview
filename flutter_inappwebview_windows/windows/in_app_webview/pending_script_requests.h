@@ -27,6 +27,24 @@ class PendingScriptRequests {
 
   void discard(uint64_t id) { pending_.erase(id); }
 
+  class DiscardUnlessScheduled {
+   public:
+    DiscardUnlessScheduled(PendingScriptRequests& requests, uint64_t id)
+        : requests_(requests), id_(id) {}
+    DiscardUnlessScheduled(const DiscardUnlessScheduled&) = delete;
+    DiscardUnlessScheduled& operator=(const DiscardUnlessScheduled&) = delete;
+    ~DiscardUnlessScheduled() {
+      if (!scheduled_) requests_.discard(id_);
+    }
+
+    void markScheduled() { scheduled_ = true; }
+
+   private:
+    PendingScriptRequests& requests_;
+    uint64_t id_;
+    bool scheduled_ = false;
+  };
+
   bool complete(uint64_t id, std::string result) {
     auto it = pending_.find(id);
     if (it == pending_.end()) return false;
