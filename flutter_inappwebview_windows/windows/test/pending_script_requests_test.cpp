@@ -33,6 +33,11 @@ int main() {
   assert(events.back() == "null");
   a->cancelAll();
 
+  auto unscheduled = a->add([&](std::string) { assert(false); }, "null");
+  a->discard(unscheduled);
+  assert(!a->complete(unscheduled, "late"));
+  assert(a->count() == 0);
+
   auto absent = a->add(nullptr, "null");
   assert(a->complete(absent, "ignored"));
   assert(a->count() == 0);

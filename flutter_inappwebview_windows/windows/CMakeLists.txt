@@ -61,6 +61,7 @@ list(APPEND PLUGIN_SOURCES
   "types/current_call.cpp"
   "types/current_call.h"
   "types/base_callback_result.h"
+  "types/memory_safe_method_codec.h"
   "types/one_shot_callback.h"
   "types/pending_resource_creation.h"
   "in_app_webview/webview_lifecycle_state.h"
@@ -432,6 +433,17 @@ add_custom_command(TARGET engine_teardown_test POST_BUILD
     "${FLUTTER_LIBRARY}" "$<TARGET_FILE_DIR:engine_teardown_test>")
 add_test(NAME engine_teardown_test COMMAND engine_teardown_test)
 set_tests_properties(engine_teardown_test PROPERTIES TIMEOUT 60)
+
+# Its own executable: the test replaces operator new to run out of memory.
+add_executable(memory_safe_codec_test test/memory_safe_method_codec_test.cpp)
+apply_standard_settings(memory_safe_codec_test)
+target_include_directories(memory_safe_codec_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(memory_safe_codec_test PRIVATE flutter flutter_wrapper_plugin gtest_main)
+# Before gtest_discover_tests, which runs the test right after it is built.
+add_custom_command(TARGET memory_safe_codec_test POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    "${FLUTTER_LIBRARY}" "$<TARGET_FILE_DIR:memory_safe_codec_test>")
+gtest_discover_tests(memory_safe_codec_test DISCOVERY_TIMEOUT 60 PROPERTIES TIMEOUT 30)
 
 # Exercise the shipped bytecode on software Direct3D, independently of Flutter
 # and of whether the build uses the GPU or PixelBuffer bridge.

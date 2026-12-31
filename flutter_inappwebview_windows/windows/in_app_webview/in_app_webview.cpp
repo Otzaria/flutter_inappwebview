@@ -8,6 +8,7 @@
 #include <set>
 #include <Shlwapi.h>
 #include <flutter/encodable_value.h>
+#include <wil/resource.h>
 #include <wil/wrl.h>
 #include <winrt/Windows.Foundation.h>
 
@@ -2463,6 +2464,9 @@ namespace flutter_inappwebview_plugin
 
     const auto requests = pendingScripts_;
     const auto requestId = requests->add(completionHandler, "null");
+    // If preparing the WebView2 call throws, the caller can retry, with no
+    // orphaned request left behind to force subsequent replies onto CDP.
+    auto discardUnscheduled = wil::scope_exit([&] { requests->discard(requestId); });
     const auto weakAlive = aliveToken();
     const auto requestWebView = webView;
     const auto self = this;
@@ -2518,6 +2522,7 @@ namespace flutter_inappwebview_plugin
             }).Get());
         if (failedAndLog(hr)) requests->complete(requestId, "null");
       });
+    discardUnscheduled.release();
   }
 
   void InAppWebView::callAsyncJavaScript(const std::string& functionBody, const std::string& argumentsAsJson, const std::shared_ptr<ContentWorld> contentWorld, const std::function<void(std::string)> completionHandler) const
@@ -5049,13 +5054,29 @@ namespace flutter_inappwebview_plugin
           callback->defaultBehaviour = [this, callHandlerID, documentGeneration](const std::optional<const flutter::EncodableValue*> response)
             {
               const std::string* json = response.has_value() ? std::get_if<std::string>(response.value()) : nullptr;
-              settleJavaScriptHandler(callHandlerID, documentGeneration, json ? *json : "null", std::nullopt);
+              const std::string nullResult = "null";
+              try {
+                settleJavaScriptHandler(callHandlerID, documentGeneration, json ? *json : nullResult, std::nullopt);
+              }
+              catch (...) {
+                try {
+                  settleJavaScriptHandler(callHandlerID, documentGeneration, nullResult, "The result could not be delivered");
+                }
+                catch (...) {
+                  // Even the rejection needs memory. Do not unwind into Flutter.
+                }
+              }
             };
           callback->error = [this, callHandlerID, documentGeneration](const std::string& error_code, const std::string& error_message, const flutter::EncodableValue* error_details)
             {
-              auto errorMessage = error_code + ", " + error_message;
-              debugLog(errorMessage);
-              settleJavaScriptHandler(callHandlerID, documentGeneration, "null", errorMessage);
+              try {
+                const auto errorMessage = error_code + ", " + error_message;
+                settleJavaScriptHandler(callHandlerID, documentGeneration, "null", errorMessage);
+                debugLog(errorMessage);
+              }
+              catch (...) {
+                // The engine reply callback cannot propagate a second failure.
+              }
             };
 
           auto data = std::make_unique<JavaScriptHandlerFunctionData>(origin, requestUrl, isMainFrame, handlerArgs);

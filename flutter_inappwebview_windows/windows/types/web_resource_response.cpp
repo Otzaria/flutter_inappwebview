@@ -5,6 +5,7 @@
 #include "../utils/log.h"
 #include <Shlwapi.h>
 #include <limits>
+#include <utility>
 
 namespace flutter_inappwebview_plugin
 {
@@ -13,9 +14,9 @@ namespace flutter_inappwebview_plugin
     const std::optional<int64_t>& statusCode,
     const std::optional<std::string>& reasonPhrase,
     const std::optional<std::map<std::string, std::string>>& headers,
-    const std::optional<std::vector<uint8_t>>& data)
+    std::optional<std::vector<uint8_t>> data)
     : contentType(contentType), contentEncoding(contentEncoding), statusCode(statusCode),
-    reasonPhrase(reasonPhrase), headers(headers), data(data)
+    reasonPhrase(reasonPhrase), headers(headers), data(std::move(data))
   {}
 
   WebResourceResponse::WebResourceResponse(const flutter::EncodableMap& map)
@@ -46,9 +47,11 @@ namespace flutter_inappwebview_plugin
     if (webViewEnvironment) {
       wil::com_ptr<IStream> postDataStream = nullptr;
       if (data.has_value()) {
-        auto postData = std::string(data.value().begin(), data.value().end());
-        postDataStream.attach(SHCreateMemStream(
-          reinterpret_cast<const BYTE*>(postData.data()), static_cast<UINT>(postData.length())));
+        postDataStream.attach(SHCreateMemStream(data->data(), static_cast<UINT>(data->size())));
+        if (!postDataStream) {
+          // Out of memory: no response, rather than a successful empty one.
+          return nullptr;
+        }
       }
 
       const auto rawStatusCode = statusCode.value_or(200);

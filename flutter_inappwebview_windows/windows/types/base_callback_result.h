@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "../utils/log.h"
+#include "memory_safe_method_codec.h"
 
 namespace flutter_inappwebview_plugin
 {
@@ -45,6 +46,16 @@ namespace flutter_inappwebview_plugin
       return true;
     }
 
+    void failToDecode()
+    {
+      if (error) {
+        error(kReplyNotDecodedCode, kReplyNotDecodedMessage, nullptr);
+      }
+      else if (defaultBehaviour) {
+        defaultBehaviour(std::nullopt);
+      }
+    }
+
     BaseCallbackResult<T>() :
       MethodResultFunctions(
         [this](const flutter::EncodableValue* val)
@@ -52,7 +63,25 @@ namespace flutter_inappwebview_plugin
           if (isOwnerGone()) {
             return;
           }
-          std::optional<T> result = decodeResult ? decodeResult(val) : std::nullopt;
+          auto decoded = true;
+          // Initialized rather than assigned: T can be const.
+          std::optional<T> result = [&]() -> std::optional<T>
+            {
+              try {
+                if (decodeResult) {
+                  return decodeResult(val);
+                }
+              }
+              catch (...) {
+                // Not std::bad_alloc: see MemorySafeMethodCodec.
+                decoded = false;
+              }
+              return std::nullopt;
+            }();
+          if (!decoded) {
+            failToDecode();
+            return;
+          }
           if constexpr (std::is_pointer_v<T>) {
             // Dart's null reply arrives as a null pointer, which is not a value.
             if (result.has_value() && result.value() == nullptr) {
@@ -75,7 +104,12 @@ namespace flutter_inappwebview_plugin
           if (isOwnerGone()) {
             return;
           }
-          if (error) {
+          // The codec passes the local error by reference. A code with the same
+          // text received from Dart still uses ordinary error handling.
+          if (&error_code == &kReplyNotDecodedCode) {
+            failToDecode();
+          }
+          else if (error) {
             error(error_code, error_message, error_details);
           }
         },

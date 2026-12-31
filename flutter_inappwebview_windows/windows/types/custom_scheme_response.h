@@ -18,7 +18,7 @@ namespace flutter_inappwebview_plugin
     const std::string contentEncoding;
     const std::optional<std::map<std::string, std::string>> headers;
 
-    CustomSchemeResponse(const std::vector<uint8_t>& data, const std::string& contentType, const std::string& contentEncoding,
+    CustomSchemeResponse(std::vector<uint8_t> data, const std::string& contentType, const std::string& contentEncoding,
       const std::optional<std::map<std::string, std::string>>& headers = std::nullopt);
     CustomSchemeResponse(const flutter::EncodableMap& map);
     ~CustomSchemeResponse() = default;

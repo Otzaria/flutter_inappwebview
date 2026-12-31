@@ -5,12 +5,13 @@
 
 #include "../utils/log.h"
 #include <Shlwapi.h>
+#include <utility>
 
 namespace flutter_inappwebview_plugin
 {
-  CustomSchemeResponse::CustomSchemeResponse(const std::vector<uint8_t>& data, const std::string& contentType, const std::string& contentEncoding,
+  CustomSchemeResponse::CustomSchemeResponse(std::vector<uint8_t> data, const std::string& contentType, const std::string& contentEncoding,
     const std::optional<std::map<std::string, std::string>>& headers)
-    : data(data), contentType(contentType), contentEncoding(contentEncoding), headers(headers)
+    : data(std::move(data)), contentType(contentType), contentEncoding(contentEncoding), headers(headers)
   {}
 
   CustomSchemeResponse::CustomSchemeResponse(const flutter::EncodableMap& map)
@@ -37,9 +38,11 @@ namespace flutter_inappwebview_plugin
     if (webViewEnvironment) {
       wil::com_ptr<IStream> postDataStream = nullptr;
       if (!data.empty()) {
-        auto postData = std::string(data.begin(), data.end());
-        postDataStream.attach(SHCreateMemStream(
-          reinterpret_cast<const BYTE*>(postData.data()), static_cast<UINT>(postData.length())));
+        postDataStream.attach(SHCreateMemStream(data.data(), static_cast<UINT>(data.size())));
+        if (!postDataStream) {
+          // Out of memory: no response, rather than a successful empty one.
+          return nullptr;
+        }
       }
 
       const auto createResponseResult = webViewEnvironment->CreateWebResourceResponse(

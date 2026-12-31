@@ -1,11 +1,11 @@
 #include <flutter/method_channel.h>
-#include <flutter/standard_method_codec.h>
 
 #include <windows.h>
 
 #include "../utils/util.h"
 #include "channel_delegate.h"
 #include "current_call.h"
+#include "memory_safe_method_codec.h"
 
 namespace flutter_inappwebview_plugin
 {
@@ -13,7 +13,7 @@ namespace flutter_inappwebview_plugin
   {
     channel = std::make_shared<flutter::MethodChannel<flutter::EncodableValue>>(
       this->messenger, name,
-      &flutter::StandardMethodCodec::GetInstance()
+      &MemorySafeMethodCodec::GetInstance()
     );
     channel->SetMethodCallHandler(
       [this, name](const auto& call, auto result)
