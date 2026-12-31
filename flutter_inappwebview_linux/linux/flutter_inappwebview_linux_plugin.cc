@@ -20,6 +20,7 @@
 #include "utils/wpe_bundle_paths.h"
 #include "web_storage_manager.h"
 #include "webview_environment.h"
+#include "wpe_clipboard/wpe_clipboard.h"
 
 #define FLUTTER_INAPPWEBVIEW_LINUX_PLUGIN(obj)                                     \
   (G_TYPE_CHECK_INSTANCE_CAST((obj), flutter_inappwebview_linux_plugin_get_type(), \
@@ -85,6 +86,7 @@ void flutter_inappwebview_linux_plugin_register_with_registrar(FlPluginRegistrar
   // Redirect WebKit to bundled helper processes / injected bundle if present.
   // Same reasoning: must happen before any WebKitWebContext is created.
   flutter_inappwebview_plugin::ConfigureBundledWebKitPaths();
+  flutter_inappwebview_plugin::InstallWpeClipboard();
 
   FlutterInappwebviewLinuxPlugin* plugin = FLUTTER_INAPPWEBVIEW_LINUX_PLUGIN(
       g_object_new(flutter_inappwebview_linux_plugin_get_type(), nullptr));
