@@ -514,6 +514,7 @@ class _CustomPlatformViewState extends State<CustomPlatformView>
   // Keep the route chosen on key-down through repeats and key-up, even if a
   // modifier is released before the shortcut's main key.
   final _appShortcutKeys = <PhysicalKeyboardKey>{};
+  final _translatedEditingKeys = <PhysicalKeyboardKey, int>{};
 
   StreamSubscription? _cursorSubscription;
   bool _surfaceSizeReportScheduled = false;
@@ -670,6 +671,7 @@ class _CustomPlatformViewState extends State<CustomPlatformView>
           // Releases may arrive at a different focus node. Do not reuse an
           // earlier shortcut route when this WebView receives focus again.
           _appShortcutKeys.clear();
+          _translatedEditingKeys.clear();
         }
         // WebKit must know the focus state before input reaches text fields.
         if (_controller.value.isInitialized) {
@@ -715,7 +717,18 @@ class _CustomPlatformViewState extends State<CustomPlatformView>
     String? characters = hasControlOrMeta ? null : event.character;
 
     // Get X11 keysym for the key
-    final keyCode = getX11Keysym(event.logicalKey, event.character);
+    final layoutKeysym = getX11Keysym(event.logicalKey, event.character);
+    final int? editingKeysym;
+    if (event is KeyDownEvent) {
+      editingKeysym = _editingKeysymByPosition(event, modifiers, layoutKeysym);
+      if (editingKeysym != null) {
+        _translatedEditingKeys[event.physicalKey] = editingKeysym;
+      }
+    } else if (event is KeyUpEvent) {
+      editingKeysym = _translatedEditingKeys.remove(event.physicalKey);
+    } else {
+      editingKeysym = _translatedEditingKeys[event.physicalKey];
+    }
 
     // Get X11 keycode from physical key (USB HID -> evdev -> X11)
     final usbHid = event.physicalKey.usbHidUsage & 0xFFFF;
@@ -723,7 +736,7 @@ class _CustomPlatformViewState extends State<CustomPlatformView>
 
     _controller._sendKeyEvent(
       type,
-      keyCode,
+      editingKeysym ?? layoutKeysym,
       scanCode,
       modifiers,
       characters,
@@ -739,7 +752,8 @@ class _CustomPlatformViewState extends State<CustomPlatformView>
     // Text typing and editing chords stay consumed by the WebView.
     final bool isAppShortcut;
     if (event is KeyDownEvent) {
-      isAppShortcut = _isAppShortcutKey(event, modifiers);
+      isAppShortcut =
+          editingKeysym == null && _isAppShortcutKey(event, modifiers);
       if (isAppShortcut) {
         _appShortcutKeys.add(event.physicalKey);
       } else {
@@ -765,6 +779,35 @@ class _CustomPlatformViewState extends State<CustomPlatformView>
     LogicalKeyboardKey.keyY,
     LogicalKeyboardKey.insert,
   };
+
+  static final _editingKeysymsByPosition = <PhysicalKeyboardKey, int>{
+    PhysicalKeyboardKey.keyA: 0x61,
+    PhysicalKeyboardKey.keyC: 0x63,
+    PhysicalKeyboardKey.keyV: 0x76,
+    PhysicalKeyboardKey.keyX: 0x78,
+    PhysicalKeyboardKey.keyY: 0x79,
+    PhysicalKeyboardKey.keyZ: 0x7a,
+  };
+
+  static int? _editingKeysymByPosition(
+    KeyEvent event,
+    int modifiers,
+    int layoutKeysym,
+  ) {
+    // Keep the existing layout mapping for ASCII and non-printing keys.
+    final isNonAsciiCharacter =
+        (layoutKeysym >= 0xa0 && layoutKeysym <= 0xff) ||
+        (layoutKeysym >= 0x1000100 && layoutKeysym <= 0x110ffff);
+    if (!isNonAsciiCharacter ||
+        (modifiers & 1) == 0 ||
+        (modifiers & 0xc) != 0 ||
+        HardwareKeyboard.instance.isLogicalKeyPressed(
+          LogicalKeyboardKey.altGraph,
+        )) {
+      return null;
+    }
+    return _editingKeysymsByPosition[event.physicalKey];
+  }
 
   static final Set<LogicalKeyboardKey> _webViewNavigationKeys = {
     LogicalKeyboardKey.arrowLeft,
