@@ -160,6 +160,15 @@ void verifyClipboard(WPEDisplay* display, bool systemClipboard) {
   std::cout << "100 KB multiline paste: "
             << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()
             << " seconds\n";
+
+  other.run("const field = document.getElementById('main'); field.value = 'untouched'; return true;");
+  setClipboard("original view only");
+  parent.edit(WEBKIT_EDITING_COMMAND_PASTE_AS_PLAIN_TEXT);
+  wpe_view_focus_out(parent.wpe);
+  wpe_view_focus_in(other.wpe);
+  check(other.run("const field = document.getElementById('main'); field.focus(); return field.value;")
+            == "untouched",
+        "a paste issued before switching views must not edit the new view");
 }
 
 }  // namespace
