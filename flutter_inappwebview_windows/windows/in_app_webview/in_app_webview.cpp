@@ -2466,7 +2466,7 @@ namespace flutter_inappwebview_plugin
     const auto requestId = requests->add(completionHandler, "null");
     // If preparing the WebView2 call throws, the caller can retry, with no
     // orphaned request left behind to force subsequent replies onto CDP.
-    auto discardUnscheduled = wil::scope_exit([&] { requests->discard(requestId); });
+    PendingScriptRequests::DiscardUnlessScheduled discardUnscheduled(*requests, requestId);
     const auto weakAlive = aliveToken();
     const auto requestWebView = webView;
     const auto self = this;
@@ -2522,7 +2522,7 @@ namespace flutter_inappwebview_plugin
             }).Get());
         if (failedAndLog(hr)) requests->complete(requestId, "null");
       });
-    discardUnscheduled.release();
+    discardUnscheduled.markScheduled();
   }
 
   void InAppWebView::callAsyncJavaScript(const std::string& functionBody, const std::string& argumentsAsJson, const std::shared_ptr<ContentWorld> contentWorld, const std::function<void(std::string)> completionHandler) const
