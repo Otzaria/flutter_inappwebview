@@ -7,6 +7,7 @@ InAppWebView overrides, then drives a real WKWebView with native key events.
 """
 
 import argparse
+import plistlib
 from pathlib import Path
 import subprocess
 import sys
@@ -44,8 +45,22 @@ with tempfile.TemporaryDirectory() as directory:
     probe = directory / "probe.swift"
     probe.write_text(PROBE.read_text(encoding="utf-8").replace("__GLUE__", "\n\n".join(glue)),
                      encoding="utf-8")
-    binary = directory / "probe"
+    app = directory / "KeyEventRoutingProbe.app"
+    macos = app / "Contents/MacOS"
+    macos.mkdir(parents=True)
+    (app / "Contents/Info.plist").write_bytes(plistlib.dumps({
+        "CFBundleIdentifier": "dev.inappwebview.KeyEventRoutingProbe",
+        "CFBundleExecutable": "probe",
+        "CFBundleName": "WebView Key Event Test",
+        "CFBundlePackageType": "APPL",
+    }))
+    binary = macos / "probe"
     subprocess.run(["xcrun", "swiftc", "-swift-version", "5", "-parse-as-library",
                     str(ROUTER), str(probe), "-o", str(binary)], check=True)
-    result = subprocess.run([str(binary)], timeout=300)
-    sys.exit(result.returncode)
+    log = directory / "probe.log"
+    # LaunchServices gives the probe a foreground application and a key window.
+    subprocess.run(["open", "-n", "-W", "--stdout", str(log), "--stderr", str(log),
+                    str(app)], check=True, timeout=90)
+    output = log.read_text(encoding="utf-8")
+    print(output, end="")
+    sys.exit(0 if "Key event routing probe passed" in output.splitlines() else 1)

@@ -7,8 +7,11 @@ import AppKit
 /// what it does not use back to the window, which offers it to the web view again, and the
 /// page would receive the same key forever. Main thread only.
 final class HostedKeyEventRouter {
-    private var offered: NSEvent?
-    private var returned: NSEvent?
+    // Several keys can be awaiting WebKit or Flutter at once. Track the original
+    // objects independently and let AppKit release them normally.
+    private let events = NSMapTable<NSEvent, NSNumber>(
+        keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .strongMemory
+    )
 
     /// The Edit commands a macOS app gets from its menu. A host menu bar may not have them
     /// (Flutter's `PlatformMenuBar` cannot), and then WebKit never copies or pastes.
@@ -31,24 +34,24 @@ final class HostedKeyEventRouter {
 
     /// Call from `keyDown`: the second delivery of an event is the one the page left unused.
     func willHandleKeyDown(_ event: NSEvent) {
-        if event === offered {
-            returned = event
-        } else {
-            offered = event
-        }
+        let wasOffered = events.object(forKey: event) != nil
+        events.setObject(NSNumber(value: wasOffered), forKey: event)
     }
 
     /// `webKit` is `super.performKeyEquivalent`.
     func performKeyEquivalent(with event: NSEvent, isFirstResponder: Bool,
                               webKit: (NSEvent) -> Bool) -> Bool {
+        // Back from the host: handing it to WebKit would start the loop again.
+        if events.object(forKey: event)?.boolValue == true {
+            return false
+        }
         guard isFirstResponder else {
             return webKit(event)
         }
-        // Back from the host: handing it to WebKit would start the loop again.
-        if event === returned {
-            return false
+        events.setObject(NSNumber(value: false), forKey: event)
+        if webKit(event) {
+            return true
         }
-        offered = event
-        return webKit(event) || Self.editMenu.performKeyEquivalent(with: event)
+        return Self.editMenu.performKeyEquivalent(with: event)
     }
 }

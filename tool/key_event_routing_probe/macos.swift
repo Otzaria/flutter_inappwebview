@@ -72,10 +72,9 @@ final class Probe {
     func run() async {
         window.contentView = host
         host.addSubview(other)
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        await wait(1)
-        check(window.isKeyWindow, "the probe window is key")
+        await activateWindow()
+        check(window.isKeyWindow && NSApp.isActive, "the probe window is key")
+        guard window.isKeyWindow && NSApp.isActive else { return }
 
         // The host's own menu item, like a Flutter PlatformMenuItem with a shortcut.
         let item = NSMenuItem(title: "Host copy", action: #selector(MenuSpy.fire(_:)),
@@ -101,6 +100,19 @@ final class Probe {
             let pageKeys = await number("window.keys")
             check(pageKeys == 1 && host.received.count == 1,
                   "\(name): the page and the host get it once", "page=\(pageKeys) host=\(host.received.count)")
+        }
+
+        // Interleave two deliveries before the host returns either one.
+        let router = HostedKeyEventRouter()
+        let first = event(.keyDown, Key(38, "j"))
+        let second = event(.keyDown, Key(49, " "))
+        router.willHandleKeyDown(first)
+        router.willHandleKeyDown(second)
+        router.willHandleKeyDown(first)
+        router.willHandleKeyDown(second)
+        for keyEvent in [first, second] {
+            let offeredAgain = router.performKeyEquivalent(with: keyEvent, isFirstResponder: true) { _ in true }
+            check(!offeredAgain, "an interleaved key returned by the host skips WebKit")
         }
 
         let select = "t.focus(); t.value = 'abcdef'; t.setSelectionRange(0, 3)"
@@ -139,6 +151,7 @@ final class Probe {
         check(host.received.isEmpty, "a key the page took does not reach the host", host.received.count)
         _ = await evaluate("window.cancel = false")
 
+        await activateWindow()
         window.makeFirstResponder(other)
         setClipboard("old")
         host.received = []
@@ -169,24 +182,42 @@ final class Probe {
         }
     }
 
+    func activateWindow() async {
+        if window.isKeyWindow && NSApp.isActive { return }
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        for _ in 0..<40 {
+            if window.isKeyWindow && NSApp.isActive { return }
+            await wait(0.1)
+        }
+    }
+
     func press(_ key: Key, on setup: String) async {
+        await activateWindow()
         window.makeFirstResponder(web)
         _ = await evaluate(setup + "; window.keys = 0")
         await wait(0.1)
         host.received = []
         post(key)
         await wait(0.6)
+        if !window.isKeyWindow || !NSApp.isActive {
+            check(false, "the probe lost keyboard focus during \(key.characters)")
+        }
     }
 
     func post(_ key: Key) {
         for type in [NSEvent.EventType.keyDown, .keyUp] {
-            NSApp.postEvent(NSEvent.keyEvent(
-                with: type, location: .zero, modifierFlags: key.modifiers,
-                timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: window.windowNumber, context: nil, characters: key.characters,
-                charactersIgnoringModifiers: key.ignoringModifiers, isARepeat: false,
-                keyCode: key.code)!, atStart: false)
+            NSApp.postEvent(event(type, key), atStart: false)
         }
+    }
+
+    func event(_ type: NSEvent.EventType, _ key: Key) -> NSEvent {
+        NSEvent.keyEvent(
+            with: type, location: .zero, modifierFlags: key.modifiers,
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, characters: key.characters,
+            charactersIgnoringModifiers: key.ignoringModifiers, isARepeat: false,
+            keyCode: key.code)!
     }
 
     func setClipboard(_ text: String) {
@@ -226,13 +257,24 @@ final class Probe {
 final class ProbeApplication: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         Task { @MainActor in
-            let saved = NSPasteboard.general.string(forType: .string)
+            let pasteboard = NSPasteboard.general
+            let saved = (pasteboard.pasteboardItems ?? []).map { item in
+                let copy = NSPasteboardItem()
+                for type in item.types {
+                    if let data = item.data(forType: type) {
+                        copy.setData(data, forType: type)
+                    }
+                }
+                return copy
+            }.filter { !$0.types.isEmpty }
             let probe = Probe()
             await probe.run()
-            NSPasteboard.general.clearContents()
-            if let saved { NSPasteboard.general.setString(saved, forType: .string) }
+            pasteboard.clearContents()
+            if !saved.isEmpty { pasteboard.writeObjects(saved) }
+            let passed = probe.failures.isEmpty
+            if passed { print("Key event routing probe passed") }
             fflush(stdout)
-            exit(probe.failures.isEmpty ? 0 : 1)
+            exit(passed ? 0 : 1)
         }
     }
 }

@@ -3096,7 +3096,7 @@ if(window.\(JavaScriptBridgeJS.get_JAVASCRIPT_BRIDGE_NAME())[\(_callHandlerID)] 
             with: event, isFirstResponder: window?.firstResponder === self
         ) { super.performKeyEquivalent(with: $0) }
     }
-    
+
     public func getCertificate() -> SslCertificate? {
         guard let scheme = url?.scheme,
               scheme == "https",
