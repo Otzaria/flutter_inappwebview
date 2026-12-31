@@ -98,6 +98,10 @@ jobs:
         run: |
           runuser -u scheme-probe -- dbus-run-session -- \
             python3 "$GITHUB_WORKSPACE/flutter_inappwebview_linux/linux/test/run_user_content_controller_webkit_test.py"
+      - name: Test WPE pasteboard without a legacy backend
+        run: |
+          runuser -u scheme-probe -- \
+            python3 "$GITHUB_WORKSPACE/flutter_inappwebview_linux/linux/test/run_wpe_pasteboard_loader_test.py"
       - name: Keep real runtime evidence
         if: always()
         uses: actions/upload-artifact@v4

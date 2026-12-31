@@ -224,6 +224,7 @@ list(APPEND PLUGIN_SOURCES
   "proxy_manager.cc"
   "utils/software_rendering.cc"
   "utils/wpe_bundle_paths.cc"
+  "wpe_clipboard/wpe_clipboard.cc"
   "web_storage_manager.cc"
   "webview_environment.cc"
   "content_blocker/content_blocker_handler.cc"
